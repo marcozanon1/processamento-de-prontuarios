@@ -99,7 +99,9 @@ Uma amostra por modelo não permite estimar a taxa de erro. A pontuação é inf
 
 **Verificação local** — Em Linux com Python 3.14, quatro conclusões sintéticas somaram dez páginas. O intervalo inclusivo selecionou três prontuários e seis páginas. Com o filtro externo, a tela e o PDF mostraram dois prontuários e cinco páginas, um com data substituta. O teste cobre correção de nome, tentativas repetidas com erro, período inválido, resultado vazio e preservação de arquivo existente. A inspeção visual incluiu a janela mínima e um PDF de três páginas com 75 digitalizadores fictícios. Ruff, formatação, Mypy, os 97 testes (sem omissões) e `git diff --check` passaram. Homologação no Windows pendente.
 
-**Revisão do teste de exportação** — Após a falha de leitura de texto no CI do Windows, os testes gráficos passaram a usar a plataforma padrão do Qt no Windows e a manter `offscreen` no Linux. O teste de RF10 lê os bytes exportados com `pypdfium2` e confere a página do relatório sintético, o texto, os filtros, os totais e a ausência do nome do paciente. Em Linux com Python 3.14.2, o Qt e o `pypdfium2` extraíram o mesmo texto e os 130 testes passaram sem omissões. O Wine não carregou o Qt por falta de `icuuc.dll`. A causa da falha original e o resultado da revisão no Windows ainda precisam de confirmação.
+**Revisão do teste de exportação** — Após a falha de leitura de texto no CI do Windows, os testes gráficos passaram a usar a plataforma padrão do Qt no Windows e a manter `offscreen` no Linux. O teste de RF10 lê os bytes exportados com `pypdfium2` e confere a página do relatório sintético, o texto, os filtros, os totais e a ausência do nome do paciente. Em Linux com Python 3.14.2, o Qt e o `pypdfium2` extraíram o mesmo texto e os 130 testes passaram sem omissões. O Wine não carregou o Qt por falta de `icuuc.dll`. A causa da falha original permanece incerta.
+
+A execução seguinte no Windows com Python 3.13 passou no teste de RF10 e registrou falha apenas no teste de backup.
 
 ## 10. Backup e recuperação
 
@@ -109,6 +111,8 @@ Uma amostra por modelo não permite estimar a taxa de erro. A pontuação é inf
 **Implementação** — Em Configurações, a aba Backups permite escolher pasta, ativar a senha da sessão e criar, verificar ou restaurar cópias criptografadas. A política aprovada prevê execução diária com o aplicativo aberto e retenção dos 30 últimos automáticos. O banco ativo exige volume protegido.
 
 **Verificação local** — Em Linux com Python 3.14, Ruff, formatação, Mypy, verificação das dependências e 102 testes passaram sem omissões. A primeira execução completa foi interrompida pelo ambiente e a repetição terminou com sucesso. Dados sintéticos cobriram restauração do histórico e das pendências, recuperação da versão anterior, preservação de PDFs, senha incorreta, alteração de bytes, falha de substituição, esquema incompatível e rotação no 31º dia. A simulação de retenção usou derivação de chave simulada nos dias adicionais. Os testes de criptografia e interface usaram a derivação real. Conferidas visualmente as abas de Configurações e exercitada a reabertura após recuperação.
+
+**Revisão do teste de backup** — Após o tempo excedido no Windows com Python 3.13, o teste gráfico passou a aguardar até 30 segundos para configurar e concluir o primeiro backup automático, mais até 30 segundos para cada operação manual de criação e verificação. Em caso de atraso, informa a operação e o estado da thread. Em Linux com Python 3.14.2, os 130 testes passaram sem omissões. Em execução isolada, o teste também passou com atraso artificial de seis segundos antes do backup automático. A causa do atraso e o resultado da revisão no Windows aguardam confirmação.
 
 **Homologação pendente** — Confirmar no Windows a proteção do volume, permissões, custódia das senhas, disponibilidade da pasta de backup e recuperação no ambiente do hospital. A rotação de backups não autoriza descarte do histórico (D5).
 

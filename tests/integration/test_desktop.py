@@ -3,6 +3,7 @@ from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 from threading import Event
+from time import monotonic, sleep
 from unittest.mock import patch
 
 import pypdfium2 as pdfium  # type: ignore[import-untyped]
@@ -420,6 +421,20 @@ def test_backup_session_and_restore(tmp_path: Path) -> None:
         assert tabs
         tabs.setCurrentIndex(1)
         view = window.backups
+
+        def wait_for_backup(operation: str) -> None:
+            deadline = monotonic() + 30
+            while view.job is not None:
+                # The finished signal can start the daily backup after setup.
+                sleep(0.01)
+                QApplication.processEvents()
+                job = view.job
+                if job is not None and monotonic() >= deadline:
+                    pytest.fail(
+                        f"Tempo excedido após 30 s em {operation} "
+                        f"(ativa={job.isRunning()}, finalizada={job.isFinished()})"
+                    )
+
         view.folder.setText(str(tmp_path))
         view.daily.setChecked(True)
         view.password.setText("sintética")
@@ -427,14 +442,14 @@ def test_backup_session_and_restore(tmp_path: Path) -> None:
         assert not view.job and not view.secret
         view.confirm.setText("sintética")
         view.apply.click()
-        wait_for(lambda: view.job is None)
+        wait_for_backup("configuração e backup automático")
         assert not view.password.text() and not view.confirm.text()
         assert view.settings.last_success == date.today()
         view.check_daily()
         assert view.job is None
         assert len(list(tmp_path.glob("*-automatico-*.bak"))) == 1
         view.manual.click()
-        wait_for(lambda: view.job is None)
+        wait_for_backup("backup manual")
         archive = next(tmp_path.glob("*-manual-*.bak"))
         store.add_operator("TESTE B")
         with patch(
@@ -442,7 +457,7 @@ def test_backup_session_and_restore(tmp_path: Path) -> None:
             return_value=(str(archive), ""),
         ):
             view.verify.click()
-            wait_for(lambda: view.job is None)
+            wait_for_backup("verificação do backup")
             assert "íntegra" in view.status.text()
             with patch.object(
                 QMessageBox, "question", return_value=QMessageBox.StandardButton.No
