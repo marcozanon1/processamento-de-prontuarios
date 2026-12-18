@@ -1,0 +1,323 @@
+"""Local history for one workstation. Each write method owns its transaction."""
+
+import os
+import sqlite3
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Literal
+
+from prontuarios.application.filing import destination_path
+from prontuarios.application.lookup import Encounter, LookupIssue
+from prontuarios.domain.ocr import Extraction
+from prontuarios.infrastructure.pdf import PdfError, PdfReading
+from prontuarios.infrastructure.schema import SCHEMA
+from prontuarios.infrastructure.transfer import TransferStatus, move_pdf
+
+
+@contextmanager
+def open_store(path: Path) -> Iterator["LocalStore"]:
+    # Create new databases with owner-only permissions on POSIX.
+    if os.name == "posix" and not path.exists():
+        path.touch(mode=0o600, exist_ok=False)
+    with closing(sqlite3.connect(path)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
+        db.execute("PRAGMA synchronous = FULL")
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version == 0 and not db.execute("SELECT 1 FROM sqlite_master").fetchone():
+            db.executescript(SCHEMA)
+        elif (
+            version != 1
+            or not db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='view' AND name='history'"
+            ).fetchone()
+        ):
+            raise ValueError("Banco local desconhecido ou versão incompatível")
+        yield LocalStore(db)
+
+
+class LocalStore:
+    def __init__(self, db: sqlite3.Connection) -> None:
+        self._db = db
+
+    def configure(
+        self, destination_root: Path | None, retention_days: int | None
+    ) -> None:
+        with self._db:
+            self._db.execute(
+                "UPDATE settings SET destination_root=?, retention_days=? WHERE id=1",
+                (str(destination_root) if destination_root else None, retention_days),
+            )
+
+    def settings(self) -> sqlite3.Row:
+        row: sqlite3.Row = self._db.execute("SELECT * FROM settings").fetchone()
+        return row
+
+    def start_batch(self) -> int:
+        with self._db:
+            cursor = self._db.execute("INSERT INTO batches DEFAULT VALUES")
+            assert cursor.lastrowid is not None
+            return cursor.lastrowid
+
+    def finish_batch(self, batch_id: int) -> None:
+        with self._db:
+            self._db.execute(
+                """UPDATE batches SET finished_at=CURRENT_TIMESTAMP
+                   WHERE id=? AND finished_at IS NULL""",
+                (batch_id,),
+            )
+
+    def batches(self) -> list[sqlite3.Row]:
+        return self._db.execute("SELECT * FROM batches ORDER BY id").fetchall()
+
+    def add_operator(self, name: str) -> int:
+        with self._db:
+            cursor = self._db.execute(
+                "INSERT INTO operators(name) VALUES (?)", (name.strip(),)
+            )
+            assert cursor.lastrowid is not None
+            return cursor.lastrowid
+
+    def operators(self) -> list[sqlite3.Row]:
+        return self._db.execute("SELECT * FROM operators ORDER BY name, id").fetchall()
+
+    def operator_candidates(self, pattern: str) -> list[sqlite3.Row]:
+        return self._db.execute(
+            """SELECT id, ocr_operator, operator_name FROM history
+               WHERE ocr_operator LIKE ? ORDER BY id""",
+            (pattern,),
+        ).fetchall()
+
+    def correct_operator(self, attempt_ids: list[int], operator_id: int) -> None:
+        """Only apply a correction to explicitly selected history entries."""
+        with self._db:
+            for attempt_id in attempt_ids:
+                updated = self._db.execute(
+                    "UPDATE attempts SET operator_id=? WHERE id=?",
+                    (operator_id, attempt_id),
+                )
+                if updated.rowcount != 1:
+                    raise ValueError("Tentativa não encontrada")
+
+    def save_attempt(
+        self,
+        batch_id: int,
+        pdf: PdfReading | PdfError,
+        processed_on: date,
+        extraction: Extraction | None = None,
+        lookup: Encounter | LookupIssue | None = None,
+    ) -> int:
+        reading = pdf if isinstance(pdf, PdfReading) else None
+        encounter = lookup if isinstance(lookup, Encounter) else None
+        scanned = reading.creation_date if reading else None
+        record = extraction.medical_record if extraction else None
+        registration = extraction.registration if extraction else None
+        operator = extraction.operator if extraction else None
+        with self._db:
+            cursor = self._db.execute(
+                """INSERT INTO attempts(
+                    batch_id,source,sha256,pages,processed_on,scanned_on,layout,
+                    ocr_record,record_confidence,ocr_registration,registration_confidence,
+                    ocr_operator,operator_confidence,medical_record,registration,
+                    patient_name,cpf,insurance_code,insurance_name,record_type,filing_date
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    batch_id,
+                    str(pdf.path.absolute()),
+                    reading.sha256 if reading else None,
+                    reading.page_count if reading else None,
+                    processed_on.isoformat(),
+                    scanned.isoformat() if scanned else None,
+                    extraction.template.title
+                    if extraction and extraction.template
+                    else None,
+                    record.text if record else None,
+                    record.confidence if record else None,
+                    registration.text if registration else None,
+                    registration.confidence if registration else None,
+                    operator.text if operator else None,
+                    operator.confidence if operator else None,
+                    encounter.medical_record if encounter else None,
+                    encounter.registration if encounter else None,
+                    encounter.patient_name if encounter else None,
+                    encounter.cpf if encounter else None,
+                    encounter.insurance_code if encounter else None,
+                    encounter.insurance_name if encounter else None,
+                    encounter.clinical.record_type.value if encounter else None,
+                    encounter.clinical.filing_date.isoformat() if encounter else None,
+                ),
+            )
+            attempt = cursor.lastrowid
+            assert attempt is not None
+            if isinstance(pdf, PdfError):
+                self._issue(attempt, "error", pdf.reason)
+            if extraction:
+                for field in extraction.review_fields:
+                    self._issue(attempt, "review", field)
+            if isinstance(lookup, LookupIssue):
+                kind = "error" if lookup is LookupIssue.UNAVAILABLE else "review"
+                self._issue(attempt, kind, lookup.value)
+            return attempt
+
+    def history(self, batch_id: int | None = None) -> list[sqlite3.Row]:
+        if batch_id is None:
+            return self._db.execute("SELECT * FROM history ORDER BY id").fetchall()
+        return self._db.execute(
+            "SELECT * FROM history WHERE batch_id=? ORDER BY id", (batch_id,)
+        ).fetchall()
+
+    def _issue(self, attempt: int, kind: str, reason: str) -> None:
+        self._db.execute(
+            "INSERT INTO issues(attempt_id,kind,reason) VALUES (?,?,?)",
+            (attempt, kind, reason),
+        )
+
+    def add_issue(
+        self, attempt: int, kind: Literal["error", "review"], reason: str
+    ) -> None:
+        with self._db:
+            self._issue(attempt, kind, reason)
+
+    def issues(self, *, open_only: bool = True) -> list[sqlite3.Row]:
+        return self._db.execute(
+            "SELECT * FROM issues WHERE ?=0 OR resolved_at IS NULL ORDER BY id",
+            (open_only,),
+        ).fetchall()
+
+    def resolve_issue(self, issue_id: int) -> None:
+        with self._db:
+            self._db.execute(
+                """UPDATE issues SET resolved_at=CURRENT_TIMESTAMP
+                   WHERE id=? AND resolved_at IS NULL""",
+                (issue_id,),
+            )
+
+    def expired_attempts(self, today: date) -> list[int]:
+        """Preview only. No identifiers, history or PDFs are deleted."""
+        days = self.settings()["retention_days"]
+        if days is None or days >= today.toordinal():
+            return []
+        cutoff = today - timedelta(days=days)
+        return [
+            row[0]
+            for row in self._db.execute(
+                """SELECT h.id FROM history h JOIN batches b ON b.id=h.batch_id
+               WHERE h.processed_on < ? AND b.finished_at IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM issues i
+                   WHERE i.attempt_id=h.id AND i.resolved_at IS NULL)
+               AND (h.transfer_started_at IS NULL OR
+                    (h.outcome IS NOT NULL AND h.outcome <> 'CHECK_DESTINATION'))
+               ORDER BY h.id""",
+                (cutoff.isoformat(),),
+            )
+        ]
+
+    def has_completed(self, sha256: str) -> bool:
+        return (
+            self._db.execute(
+                "SELECT 1 FROM completed WHERE sha256=?", (sha256,)
+            ).fetchone()
+            is not None
+        )
+
+    def hashes_for(self, medical_record: str, registration: str) -> set[str]:
+        return {
+            row[0]
+            for row in self._db.execute(
+                "SELECT sha256 FROM completed"
+                " WHERE medical_record=? AND registration=?",
+                (medical_record, registration),
+            )
+        }
+
+    def transfers_to_check(self) -> list[sqlite3.Row]:
+        return self._db.execute(
+            """SELECT * FROM history WHERE transfer_started_at IS NOT NULL
+               AND (outcome IS NULL OR outcome='CHECK_DESTINATION') ORDER BY id"""
+        ).fetchall()
+
+    def _mark_verified(self, attempt: int) -> None:
+        with self._db:
+            cursor = self._db.execute(
+                """UPDATE transfers SET verified_at=CURRENT_TIMESTAMP
+                   WHERE attempt_id=? AND outcome IS NULL""",
+                (attempt,),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError("Transferência não encontrada")
+
+    def transfer(
+        self, attempt: int, pdf: PdfReading, encounter: Encounter, root: Path
+    ) -> TransferStatus:
+        """Commit intent and verification separately, outside network operations."""
+        try:
+            destination = destination_path(encounter, root).absolute()
+        except ValueError:
+            self.add_issue(attempt, "review", TransferStatus.INVALID_NAME.value)
+            return TransferStatus.INVALID_NAME
+
+        with self._db:
+            intent = self._db.execute(
+                """INSERT INTO transfers(attempt_id, destination)
+                   SELECT a.id, ? FROM attempts a
+                   WHERE a.id=? AND a.source=? AND a.sha256=?
+                     AND a.medical_record=? AND a.registration=?
+                     AND a.patient_name=? AND a.cpf IS ? AND a.insurance_name=?
+                     AND a.record_type=? AND a.filing_date=?
+                     AND NOT EXISTS (SELECT 1 FROM transfers own
+                         WHERE own.attempt_id=a.id)
+                     AND NOT EXISTS (SELECT 1 FROM issues i
+                         WHERE i.attempt_id=a.id AND i.resolved_at IS NULL)
+                     AND NOT EXISTS (SELECT 1 FROM completed c
+                         WHERE c.sha256=a.sha256 OR
+                         (c.medical_record=a.medical_record
+                          AND c.registration=a.registration))
+                     AND NOT EXISTS (SELECT 1 FROM transfers t
+                         JOIN attempts prior ON prior.id=t.attempt_id
+                         WHERE (t.outcome IS NULL OR t.outcome='CHECK_DESTINATION')
+                         AND (prior.sha256=a.sha256 OR t.destination=?
+                              OR (prior.medical_record=a.medical_record
+                                  AND prior.registration=a.registration)))""",
+                (
+                    str(destination),
+                    attempt,
+                    str(pdf.path.absolute()),
+                    pdf.sha256,
+                    encounter.medical_record,
+                    encounter.registration,
+                    encounter.patient_name,
+                    encounter.cpf,
+                    encounter.insurance_name,
+                    encounter.clinical.record_type.value,
+                    encounter.clinical.filing_date.isoformat(),
+                    str(destination),
+                ),
+            )
+            if intent.rowcount != 1:
+                raise ValueError("Conferir tentativa, pendências ou duplicidade")
+
+        status = move_pdf(
+            pdf, encounter, root, on_verified=lambda: self._mark_verified(attempt)
+        )
+        with self._db:
+            self._db.execute(
+                """UPDATE transfers SET outcome=?, finished_at=CURRENT_TIMESTAMP
+                   WHERE attempt_id=?""",
+                (status.name, attempt),
+            )
+            if status is TransferStatus.MOVED:
+                self._db.execute(
+                    "INSERT INTO completed VALUES (?,?,?)",
+                    (pdf.sha256, encounter.medical_record, encounter.registration),
+                )
+            else:
+                kind = (
+                    "error"
+                    if status
+                    in (TransferStatus.IO_ERROR, TransferStatus.INTEGRITY_ERROR)
+                    else "review"
+                )
+                self._issue(attempt, kind, status.value)
+        return status

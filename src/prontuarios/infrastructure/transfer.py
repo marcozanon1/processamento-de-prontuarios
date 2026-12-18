@@ -1,0 +1,121 @@
+import os
+import shutil
+import stat
+from collections.abc import Callable
+from enum import StrEnum
+from hashlib import file_digest
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from prontuarios.application.filing import destination_path
+from prontuarios.application.lookup import Encounter
+from prontuarios.infrastructure.pdf import PdfReading
+
+
+class TransferStatus(StrEnum):
+    MOVED = "Movido"
+    SAME_FILE = "Origem e destino coincidem"
+    CONFLICT = "Nome já existente no destino"
+    INVALID_NAME = "Nome de arquivo inválido ou longo demais"
+    SOURCE_CHANGED = "Origem alterada ou incompatível"
+    INTEGRITY_ERROR = "Falha ao verificar a cópia temporária"
+    IO_ERROR = "Falha de acesso ou cópia"
+    CHECK_DESTINATION = "Conferir destino e origem antes de repetir a operação"
+
+
+def _digest(path: Path) -> str:
+    with path.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
+
+
+def _unchanged(path: Path, before: os.stat_result) -> bool:
+    current = path.lstat()
+    return (
+        os.path.samestat(before, current)
+        and before.st_size == current.st_size
+        and before.st_mtime_ns == current.st_mtime_ns
+    )
+
+
+def _publish(temporary: Path, destination: Path) -> None:
+    # Both operations fail if another writer has already claimed this name.
+    if os.name == "nt":
+        temporary.rename(destination)
+    else:
+        os.link(temporary, destination)
+
+
+def move_pdf(
+    pdf: PdfReading,
+    encounter: Encounter,
+    root: Path,
+    *,
+    on_verified: Callable[[], None] | None = None,
+) -> TransferStatus:
+    """Transfer one validated PDF. Never retry or replace a published file."""
+    try:
+        destination = destination_path(encounter, root)
+    except ValueError:
+        return TransferStatus.INVALID_NAME
+
+    source = pdf.path
+    temporary: Path | None = None
+    failure = TransferStatus.IO_ERROR
+    try:
+        original = source.lstat()
+        if not stat.S_ISREG(original.st_mode):
+            return TransferStatus.SOURCE_CHANGED
+        if destination.exists():
+            if source.samefile(destination):
+                return TransferStatus.SAME_FILE
+            return TransferStatus.CONFLICT
+
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with (
+                source.open("rb") as incoming,
+                NamedTemporaryFile(
+                    dir=destination.parent, suffix=".tmp", delete=False
+                ) as outgoing,
+            ):
+                temporary = Path(outgoing.name)
+                shutil.copyfileobj(incoming, outgoing)
+                outgoing.flush()
+                os.fsync(outgoing.fileno())
+
+            if _digest(temporary) != pdf.sha256:
+                if _digest(source) != pdf.sha256:
+                    return TransferStatus.SOURCE_CHANGED
+                return TransferStatus.INTEGRITY_ERROR
+
+            if not _unchanged(source, original):
+                return TransferStatus.SOURCE_CHANGED
+
+            failure = TransferStatus.CHECK_DESTINATION
+            try:
+                _publish(temporary, destination)
+            except FileExistsError:
+                return TransferStatus.CONFLICT
+            if os.name == "nt":
+                temporary = None  # rename consumed the temporary name
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+
+        # After publication a failure can leave both copies. Never delete the
+        # destination as compensation, since another writer may have replaced it.
+        published = destination.lstat()
+        if not stat.S_ISREG(published.st_mode) or _digest(destination) != pdf.sha256:
+            return TransferStatus.CHECK_DESTINATION
+        if on_verified is not None:
+            on_verified()
+        if (
+            _digest(source) != pdf.sha256
+            or not _unchanged(destination, published)
+            or not _unchanged(source, original)
+        ):
+            return TransferStatus.CHECK_DESTINATION
+        source.unlink()
+        return TransferStatus.MOVED
+    except OSError:
+        return failure

@@ -1,0 +1,69 @@
+import re
+import unicodedata
+from dataclasses import dataclass, field
+from datetime import date
+
+
+def normalize_title(text: str) -> str:
+    plain = unicodedata.normalize("NFKD", text.casefold())
+    plain = "".join(char for char in plain if not unicodedata.combining(char))
+    return " ".join(re.findall(r"[a-z0-9]+", plain))
+
+
+@dataclass(frozen=True)
+class Region:
+    left: float
+    top: float
+    right: float
+    bottom: float
+
+    def __post_init__(self) -> None:
+        if not (0 <= self.left < self.right <= 1 and 0 <= self.top < self.bottom <= 1):
+            raise ValueError("Invalid relative region")
+
+
+@dataclass(frozen=True)
+class Template:
+    title: str
+    medical_record: Region
+    registration: Region
+    operator: Region
+    last_page_title: str
+    header: Region | None = None
+    operator_label: str | None = None
+
+    def __post_init__(self) -> None:
+        if not normalize_title(self.title) or not normalize_title(self.last_page_title):
+            raise ValueError("Missing template title")
+
+
+@dataclass(frozen=True)
+class Reading:
+    text: str = field(repr=False)
+    confidence: float | None
+
+    @property
+    def is_identifier(self) -> bool:
+        return self.text.isascii() and self.text.isdecimal()
+
+
+@dataclass(frozen=True)
+class Extraction:
+    template: Template | None
+    medical_record: Reading | None = None
+    registration: Reading | None = None
+    operator: Reading | None = None
+    scan_date: date | None = None
+
+    @property
+    def review_fields(self) -> tuple[str, ...]:
+        if self.template is None:
+            return ("layout",)
+        issues = []
+        if not self.medical_record or not self.medical_record.is_identifier:
+            issues.append("medical_record")
+        if not self.registration or not self.registration.is_identifier:
+            issues.append("registration")
+        if not self.operator or not self.operator.text.strip():
+            issues.append("operator")
+        return tuple(issues)

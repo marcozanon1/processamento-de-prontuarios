@@ -1,0 +1,94 @@
+# Plano incremental de desenvolvimento
+
+Etapas 1 e 2 implementadas. Etapa 3 implementada localmente para os três layouts. Etapa 4 validada em ambiente local com dados fictícios. Etapa 5 validada em diretórios temporários locais. Etapa 6 iniciada. As etapas seguintes permanecem planejadas. As decisões D1 a D8 estão em [Requisitos](REQUIREMENTS.md). Uma dependência pendente limita a aceitação da parte afetada. Testes simulados não comprovam compatibilidade com o ambiente hospitalar.
+
+## Critérios comuns a todas as etapas
+
+Após cada implementação, executar Ruff para lint e conferência de formatação, Mypy e Pytest. Manter pre-commit e CI funcionais, registrar os resultados e atualizar a documentação das decisões aprovadas. Usar dados sintéticos, diretórios temporários e Firebird simulado nos testes automatizados. A CI nunca acessará a rede hospitalar. Conferir privacidade e integridade nos cenários da etapa.
+
+## 1. Base do projeto e núcleo de processamento
+
+- Configurar a [estrutura mínima e as dependências iniciais](ARCHITECTURE.md), pre-commit e GitHub Actions. Modelar em memória as datas e a classificação recebida do Firebird.
+- **Aceite** — Em ambiente limpo, as verificações comuns passam sem GUI, OCR ou banco. Testes distinguem internação de atendimento e comprovam que substituir a data de digitalização registra a ocorrência sem alterar a data do nome (RF03, RF04, RF07).
+
+**Verificação local** — Oito testes com dados sintéticos passaram em ambiente virtual Linux com Python 3.14, incluindo datas coincidentes sem substituição e ausência da data clínica obrigatória. Ruff, formatação e Mypy passaram. A execução no Windows está configurada na CI e aguarda verificação remota.
+
+## 2. Entrada e leitura de PDFs
+
+- Implementar descoberta e leitura independente da interface (RF01, RF02, RF08).
+- **Aceite** — Testar seleção individual, subpastas, arquivos já padronizados, lotes de 1 e 100 itens, PDFs de uma e várias páginas e um arquivo inválido. Conferir contagem, imagens das páginas extremas e hash contra valores esperados. A leitura mantém os bytes originais e identifica o erro por arquivo.
+
+**Verificação local** — Seis testes de leitura com arquivos sintéticos cobrem os critérios acima, incluindo PDFs vazios, inválidos e arquivo ausente. Os oito testes da etapa anterior continuam passando. Ruff, formatação e Mypy passaram em Linux com Python 3.14. Validação no Windows pendente.
+
+## 3. OCR e layouts
+
+- Preparar imagens, reconhecer layouts, extrair os três campos impressos e consultar a data de criação do arquivo. Validar D1 com modelos sintéticos representativos.
+- **Aceite** — Comparar resultados com campos conhecidos por layout, incluindo rotação, inclinação, ruído e baixa qualidade. Demonstrar seleção manual de template e revisão de layout ou identificadores incertos segundo os critérios aprovados. Registrar resultados por campo. Conferir se a data de criação prevalece sobre qualquer data impressa.
+
+**Validação parcial** — Em Linux com Tesseract 5.3.4 e português, os três exemplos artificiais produziram os valores esperados em cada campo. Os testes comparam texto exato e disponibilidade da pontuação.
+
+| Exemplo sintético | Prontuário | Registro | Digitalizador | Criação simulada |
+| --- | --- | --- | --- | --- |
+| Internação, sem rotação | 123456 | 789012 | ANA TESTE | 07/05/2025 |
+| Radiologia, rotações opostas de 90° | 123456 | 789012 | ANA TESTE | 07/05/2025 |
+| Hemodinâmica, 180°, inclinação de 3°, ruído e contraste reduzido | 123456 | 789012 | ANA TESTE | 07/05/2025 |
+
+Também foram testados modelo ambíguo, seleção manual e identificadores duvidosos. Na verificação local dos exemplos autorizados, cada primeira página foi combinada em memória com a mesma folha final fictícia. As seis leituras numéricas e o nome coincidiram com a conferência visual. Os PDFs permanecem fora do repositório e da CI.
+
+| Modelo preliminar | Pontuação do prontuário | Pontuação do registro | Pontuação do nome |
+| --- | ---: | ---: | ---: |
+| Internação | 96,07 | 96,35 | 91,00 |
+| Radiologia | 95,96 | 96,35 | 91,00 |
+| Hemodinâmica | 86,09 | 96,59 | 91,00 |
+
+Uma amostra por modelo não permite estimar a taxa de erro. A pontuação é informativa. A data do teste vem do arquivo simulado, que difere da data impressa. Validação local em Linux com 26 testes aprovados, Ruff e Mypy sem erros. Conferir a criação em Windows e na rede de origem durante a homologação.
+
+## 4. Consulta ao Firebird
+
+- Definir o contrato de consulta e simular respostas. Selecionar o driver e integrar o SQL fornecido após D2.
+- **Aceite** — Verificar parâmetros e todos os campos de RF03. Testar retornos válidos, vazios, ambíguos, divergentes e conexão indisponível. Testar baixa confiança com o par confirmado para o mesmo atendimento e com identificadores divergentes. Layout nunca altera o tipo retornado. Homologar separadamente a conexão somente leitura em ambiente autorizado com dados fictícios.
+
+**Verificação local** — 45 testes automatizados passaram, incluindo 19 da etapa 4 com Firebird simulado. Ruff, formatação, Mypy e verificação das dependências passaram. Em verificação manual separada, o Firebird 3.0.11 embarcado no Linux com base temporária sintética retornou o interno, o externo e nenhum atendimento para o par ausente. A transação somente leitura recusou escrita. O servidor hospitalar não foi acessado.
+
+**Homologação pendente** — Confirmar versão e cliente do hospital, charset, privilégios da conta e resultados das junções em homologação Windows com dados fictícios. O driver é provisório.
+
+## 5. Nome e movimentação
+
+- Implementar a composição do caminho e a cópia verificada de RF04, com D3 definida. Testar o componente isoladamente antes da integração ao lote.
+- **Aceite** — Conferir internos, externos, SEM-CPF, mês sem zero, caracteres incompatíveis, diretórios ausentes e origem igual ao destino. Simular colisão durante a cópia, perda de rede e hash divergente. Nenhuma falha sobrescreve o destino ou elimina o original. No sucesso, comprovar igualdade binária antes da remoção.
+
+**Verificação local** — 17 testes da etapa 5 e 62 no total passaram em Linux, com Ruff, Mypy e pre-commit. As simulações incluíram colisão na publicação, interrupção de rede, cópia inválida, alteração da origem e falha ao removê-la. Validar separadamente o rename sem substituição, o comportamento de fsync, permissões e limites de caminhos no Windows e na unidade de rede mapeada.
+
+## 6. Persistência local
+
+- Integrar a correção SQL dos nomes mantendo o texto OCR original. Persistir RF06 a RF09 e as operações de transferência. Resolver D5, D8 e a proteção do banco em D7 para homologação.
+- **Aceite** — Reabrir o SQLite e recuperar histórico, lotes, pendências, erros, datas, hashes, páginas, cadastro e configurações. Testar reversão de transação e expiração segundo a política aprovada. Conferir que os PDFs permanecem intactos e que credenciais não aparecem nas configurações.
+
+**Verificação local** — 73 testes passaram no Linux com Python 3.14, incluindo 11 testes de persistência. Ruff, Mypy e pre-commit passaram. Foram verificadas reabertura, reversão de correções em lote, isolamento de pendências, detecção de repetição, prévia de expiração e falhas antes e depois da confirmação do destino.
+
+**Pendências** — O prazo inicial é nulo e a limpeza fica desativada por decisão do usuário. A política de descarte dos identificadores (D5) e a proteção do banco no Windows (D7) estão pendentes. A reconciliação após reinício (D8) será integrada na etapa 7.
+
+## 7. Processamento integrado sem interface
+
+- Orquestrar RF01 a RF09 com revisão e retomada. Resolver D2 sobre lotes mistos, D4 e D6. Integrar a recuperação de D8.
+- **Aceite** — Em lote sintético, um erro não impede o próximo item e a parada conclui o atual. Exercitar cada motivo de revisão, correção e revalidação. Confirmar permanência dos pendentes na origem. Repetir um PDF e testar hashes diferentes para o mesmo par no lote e entre sessões. Verificar ausência de dupla contagem e de exclusão automática de duplicados. Interromper a operação antes e depois da publicação e conferir recuperação sem perda.
+
+## 8. Interface PySide6
+
+- Disponibilizar processamento, pendências, histórico, cadastro e configurações em português brasileiro. Integrar relatórios e opções de backup nas etapas seguintes.
+- **Aceite** — No Windows, selecionar entradas, testar conexão, salvar e reabrir destino e retenção, cadastrar digitalizador e acompanhar tabela e progresso sem congelamento. Solicitar parada, reiniciar e corrigir uma pendência com o PDF ao lado dos campos, inclusive o layout (RF05 a RF07, RF12).
+
+## 9. Relatórios
+
+- Integrar a área de relatórios e a exportação de RF10.
+- **Aceite** — Comparar tela e PDF com totais calculados previamente por digitalizador, páginas e tipo. Combinar filtros de período e classificação em dados com datas clínicas e de digitalização diferentes, substituição registrada e reprocessamento sem recontagem.
+
+## 10. Backup e recuperação
+
+- Concluir D7 e implementar RF11 e as configurações restantes de RF12.
+- **Aceite** — Executar backup manual e automático segundo a configuração aprovada, verificar proteção e retenção, restaurar uma cópia íntegra e comparar registros. Recusar cópia corrompida sem perder o banco ativo. Confirmar que a restauração não modifica PDFs.
+
+## 11. Distribuição e homologação
+
+- Empacotar dependências aprovadas, preparar instalador autossuficiente e atualizar o README com instalação, uso e recuperação.
+- **Aceite** — Instalar em Windows limpo sem ferramentas de desenvolvimento. Executar fluxo sintético completo, incluindo OCR, Firebird de homologação, unidade mapeada, revisão, relatório e restauração. Verificar ausência de serviços externos, dados reais e segredos no pacote. Confirmar as garantias de publicação sem sobrescrita e recuperação após desconexão na rede de homologação.

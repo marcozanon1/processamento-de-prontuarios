@@ -1,0 +1,142 @@
+import shutil
+from datetime import date
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+from prontuarios.domain.ocr import Region, Template
+from prontuarios.infrastructure.ocr import extract
+from prontuarios.infrastructure.pdf import PageImage, PdfReading
+
+pytestmark = pytest.mark.skipif(not shutil.which("tesseract"), reason="Tesseract local")
+
+# Artificial positions for exercising the reader, never hospital coordinates.
+TEMPLATES = [
+    Template(
+        title,
+        Region(0.05, y, 0.55, y + 0.09),
+        Region(0.05, y + 0.12, 0.55, y + 0.21),
+        Region(0.05, 0.35, 0.85, 0.44),
+        "DIGITALIZADOR",
+    )
+    for title, y in [
+        ("Ficha de autorização de internação", 0.2),
+        ("Radiologia", 0.3),
+        ("Serviço de Hemodinâmica", 0.4),
+    ]
+]
+
+
+def page(title: str, y: float, first: bool, turns: int, degraded: bool) -> PageImage:
+    canvas = np.full((1400, 1000), 255, np.uint8)
+    values = ("123456", "789012") if first else ("ANA TESTE", "12/04/2025")
+    for text, baseline in [
+        (title, 100),
+        (values[0], int(1400 * (y + 0.055))),
+        (values[1], int(1400 * (y + 0.175))),
+    ]:
+        cv2.putText(
+            canvas,
+            text,
+            (90, baseline),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            1.2,
+            0,
+            3,
+            cv2.LINE_AA,
+        )
+    if degraded:
+        transform = cv2.getRotationMatrix2D((500, 700), 3, 1)
+        skewed = cv2.warpAffine(canvas, transform, (1000, 1400), borderValue=255)
+        noise = np.random.default_rng(42).normal(0, 10, canvas.shape)
+        canvas = (skewed * 0.45 + 80 + noise).clip(0, 255).astype(np.uint8)
+    pixels = np.rot90(canvas, turns)
+    return PageImage(
+        pixels.shape[1],
+        pixels.shape[0],
+        np.repeat(pixels[:, :, None], 3, axis=2).tobytes(),
+    )
+
+
+@pytest.mark.parametrize("index", [0, 1, 2])
+def test_local_ocr(index: int) -> None:
+    title = [
+        "FICHA DE AUTORIZACAO DE INTERNACAO",
+        "RADIOLOGIA",
+        "SERVICO DE HEMODINAMICA",
+    ][index]
+    template = TEMPLATES[index]
+    first = page(title, template.medical_record.top, True, index, index == 2)
+    last = page("DIGITALIZADOR", 0.35, False, -index, index == 2)
+    pdf = PdfReading(Path("synthetic.pdf"), "", 2, first, last, date(2025, 5, 7))
+    result = extract(pdf, TEMPLATES)
+    assert result.scan_date == date(2025, 5, 7)
+    assert result.template == template
+    assert result.review_fields == ()
+    for reading, expected in zip(
+        [result.medical_record, result.registration, result.operator],
+        ["123456", "789012", "ANA TESTE"],
+        strict=True,
+    ):
+        assert reading is not None
+        assert reading.text == expected
+        assert reading.confidence is not None
+
+
+def test_ambiguous_layout_and_manual_selection() -> None:
+    template = TEMPLATES[1]
+    first = page("RADIOLOGIA", 0.3, True, 0, False)
+    last = page("DIGITALIZADOR", 0.35, False, 0, False)
+    pdf = PdfReading(Path("synthetic.pdf"), "", 2, first, last)
+    ambiguous = [template, template]
+    assert extract(pdf, ambiguous).review_fields == ("layout",)
+    corrected = extract(pdf, ambiguous, manual_template=template)
+    assert corrected.medical_record and corrected.medical_record.text == "123456"
+    assert corrected.review_fields == ()
+
+
+def test_default_templates_share_undated_operator_page() -> None:
+    from prontuarios.domain.templates import TEMPLATES as measured
+
+    canvas = np.full((1684, 1191), 255, np.uint8)
+    cv2.putText(
+        canvas,
+        "DOCUMENTO DIGITALIZADO POR: ANA TESTE",
+        (100, 352),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        1.1,
+        0,
+        2,
+        cv2.LINE_AA,
+    )
+    cv2.putText(
+        canvas,
+        "SETOR: TESTE",
+        (300, 392),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        1.1,
+        0,
+        2,
+        cv2.LINE_AA,
+    )
+    last = PageImage(1191, 1684, np.repeat(canvas[:, :, None], 3, axis=2).tobytes())
+    canvas.fill(255)
+    cv2.putText(
+        canvas,
+        "SERVICO DE HEMODINAMICA",
+        (300, 110),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        1.2,
+        0,
+        3,
+        cv2.LINE_AA,
+    )
+    first = PageImage(1191, 1684, np.repeat(canvas[:, :, None], 3, axis=2).tobytes())
+    pdf = PdfReading(Path("synthetic.pdf"), "", 2, first, last)
+    result = extract(pdf)
+    assert result.template == measured[2]
+    assert result.operator and result.operator.text == "ANA TESTE"
+    assert result.scan_date is None
+    assert result.review_fields == ("medical_record", "registration")

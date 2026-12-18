@@ -1,0 +1,72 @@
+from unittest.mock import patch
+
+import numpy as np
+import pytest
+
+from prontuarios.domain.ocr import (
+    Extraction,
+    Reading,
+    Region,
+    Template,
+    normalize_title,
+)
+from prontuarios.infrastructure.ocr import OcrError, _read
+
+
+def test_invalid_fields_are_not_silently_corrected() -> None:
+    box = Region(0, 0, 1, 1)
+    template = Template("Teste", box, box, box, "Digitalizador")
+    result = Extraction(template, Reading("1O3", 92), Reading("", None))
+    assert result.review_fields == ("medical_record", "registration", "operator")
+    assert result.medical_record and result.medical_record.text == "1O3"
+    assert Reading("00123", 80).is_identifier
+
+
+def test_title_and_bounds() -> None:
+    assert normalize_title("  AUTORIZAÇÃO — internação") == "autorizacao internacao"
+    with pytest.raises(ValueError):
+        Region(0.8, 0, 0.5, 1)
+
+
+def test_unavailable_engine() -> None:
+    with (
+        patch("subprocess.run", side_effect=FileNotFoundError),
+        pytest.raises(OcrError),
+    ):
+        _read(np.zeros((12, 12), dtype=np.uint8))
+
+
+def test_operator_score_excludes_label_and_preserves_accents() -> None:
+    words = ["DOCUMENTO", "DIGITALIZADO", "POR:", "ANA", "JÚLIA"]
+    scores = [71, 78, 65, 92, 96]
+    rows = [
+        f"5\t1\t1\t1\t1\t1\t0\t0\t20\t10\t{score}\t{word}"
+        for word, score in zip(words, scores, strict=True)
+    ]
+    with patch("subprocess.run") as run:
+        run.return_value.stdout = "\n".join(rows).encode()
+        result = _read(
+            np.zeros((12, 12), dtype=np.uint8),
+            line=True,
+            label="DOCUMENTO DIGITALIZADO POR",
+        )
+        assert result.text == "ANA JÚLIA"
+        assert result.confidence == 92
+        run.return_value.stdout = "\n".join(rows[:3]).encode()
+        assert _read(
+            np.zeros((12, 12), dtype=np.uint8),
+            line=True,
+            label="DOCUMENTO DIGITALIZADO POR",
+        ) == Reading("", None)
+
+
+def test_low_confidence_does_not_discard_names_or_numeric_pair() -> None:
+    box = Region(0, 0, 1, 1)
+    template = Template("Teste", box, box, box, "Digitalizador")
+    pair = (Reading("00123", 4), Reading("00456", 13))
+    name = Reading("AN4 TESTE", 0)
+    result = Extraction(template, *pair, name)
+    assert result.operator == name
+    assert result.review_fields == ()
+    for missing in (None, Reading("  ", None)):
+        assert Extraction(template, *pair, missing).review_fields == ("operator",)

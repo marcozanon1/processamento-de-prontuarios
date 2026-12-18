@@ -1,0 +1,59 @@
+# Requisitos e pontos de decisão
+
+Síntese do [contexto do projeto](../PROJECT_CONTEXT.md). Os identificadores facilitam a revisão do [plano](ROADMAP.md). As questões no fim deste documento permanecem abertas.
+
+## Requisitos funcionais
+
+| ID | Comportamento esperado |
+| --- | --- |
+| RF01 | Selecionar PDFs ou uma pasta com busca recursiva. Processar inclusive arquivos já nomeados no padrão. O cenário previsto é de cerca de 1 a 100 PDFs A4 digitalizados, sem texto pesquisável, de um só tipo por lote. |
+| RF02 | Identificar automaticamente o layout, permitir correção manual e aplicar Tesseract com pré-processamento para rotação, inclinação, ruído e baixa qualidade. Usar templates independentes, preferencialmente com coordenadas relativas. Extrair prontuário e registro da primeira página, digitalizador da última e data de digitalização da criação do arquivo de origem. Contar todas as páginas. |
+| RF03 | Consultar o Firebird por prontuário e registro, com parâmetros e acesso somente leitura. Obter nome, CPF, registro, prontuário, convênio, classificação e data correspondente. Mesmo com baixa confiança, aceitar o par se confirmado para o mesmo atendimento. Somente o Firebird determina se o prontuário é interno ou externo. |
+| RF04 | Gerar o nome e o caminho conforme as regras abaixo. Configurar a raiz pela interface, persistir a escolha e criar diretórios ausentes na unidade mapeada. Preservar os bytes do PDF, nunca sobrescrever automaticamente e remover a origem apenas após confirmar a integridade no destino. Preservar o original em caso de falha. |
+| RF05 | Processar automaticamente itens válidos. Exibir tabela com dados extraídos, resultados, status e barra de progresso. Manter a interface responsiva, isolar erros por item e atender à interrupção após concluir o documento atual. |
+| RF06 | Persistir pendências entre sessões e manter os arquivos não resolvidos na origem. Exibir o original ao lado dos campos editáveis. Permitir revisão nos casos listados abaixo. |
+| RF07 | Permitir cadastro manual. Preservar cada nome lido, mesmo com baixa confiança. Corrigir nomes por SQL local. Se não for possível identificar a data de digitalização, usar a data de processamento e registrar a substituição. |
+| RF08 | Identificar igualdade binária inicialmente por SHA-256. Não contar o mesmo documento novamente nem excluir ou substituir duplicados automaticamente. Distinguir igualdade binária de PDFs diferentes com o mesmo par registro e prontuário. |
+| RF09 | Persistir em SQLite via sqlite3 o histórico individual completo, dados necessários do paciente, lotes, digitalizadores, páginas, datas de digitalização e processamento, indicação de substituição, hashes, pendências, erros e configurações não sigilosas. Permitir configurar a retenção do histórico. Iniciar sem prazo e sem limpeza. Enquanto D5 estiver pendente, calcular apenas uma prévia. Seu descarte deve preservar os PDFs armazenados. |
+| RF10 | Exibir totais de prontuários e páginas por digitalizador e totais de prontuários internos e externos. Filtrar por período personalizado e tipo. Usar a data de digitalização ou sua substituta registrada. Exportar em PDF. |
+| RF11 | Oferecer backup manual e automático do banco local, verificação de integridade e restauração segura. |
+| RF12 | Organizar a interface em Processamento, Pendências, Histórico, Relatórios, Cadastro de digitalizadores e Configurações. Permitir configurar e testar a conexão Firebird e ajustar destino, retenção do histórico e backups. |
+
+### Layouts e revisão
+
+Há três layouts. São eles Ficha de autorização de internação, Radiologia — Centro de Diagnóstico de Imagens e Serviço de Hemodinâmica. Os três têm modelos preliminares baseados nos exemplos fornecidos.
+
+Exigem revisão a identificação de layout malsucedida, a falta de prontuário ou registro, o retorno ausente ou inconsistente do Firebird, o digitalizador ausente, a colisão de nomes e os PDFs distintos com o mesmo par de identificadores. A data de criação indisponível, por si só, tem a substituição prevista em RF07.
+
+### Nome e destino
+
+```text
+{nome_paciente}_{cpf}_{AAAA-MM-DD}_{registro}_{prontuario}_{convenio}.pdf
+{pasta_raiz}\{tipo_prontuario}\{ano}\{mes}\{nome_arquivo}.pdf
+```
+
+Usar o nome do convênio e somente dígitos do CPF, preservando zeros iniciais. Usar SEM-CPF quando ausente. Converter o texto para maiúsculas sem acentos, aparar espaços externos e substituir cada caractere inválido no Windows por hífen. A data do nome também determina o ano e o mês da pasta, com mês sem zero à esquerda. Para interno, usar a data de internação. Para externo, usar a data de atendimento. Exemplo fictício para atendimento em 9 de abril de 2025 na raiz configurada:
+
+```text
+externo\2025\4\PACIENTE TESTE_SEM-CPF_2025-04-09_123_456_TESTE.pdf
+```
+
+## Requisitos não funcionais
+
+- **Ambiente.** Python em uma estação Windows, PySide6 em português brasileiro, interface moderna e minimalista, sem autenticação própria. Distribuição por instalador autossuficiente.
+- **Privacidade.** Processamento local, sem APIs externas ou nuvem. A rede interna atende ao Firebird e aos diretórios hospitalares. Seguir as políticas do hospital, proteger credenciais preferencialmente pelo Windows e definir proteção e criptografia do banco e backups. Minimizar dados pessoais em logs, inclusive caminhos que revelam nome e CPF.
+- **Desenvolvimento.** Adotar dados sintéticos para atender às duas orientações do projeto. Nunca fornecer dados reais, documentos médicos ou credenciais a agentes de IA. Não versionar prontuários, bancos, backups ou credenciais. Simular Firebird nos testes e impedir acesso hospitalar pela CI.
+- **Qualidade.** Núcleo independente da interface, responsabilidades separadas, sem ciclos, identificadores de código em inglês e tipos explícitos. Aplicar as verificações do [plano](ROADMAP.md) após cada implementação.
+
+## Inconsistências, riscos e decisões em aberto
+
+| ID | Questão a resolver | Impacto |
+| --- | --- | --- |
+| D1 | Três layouts confirmados. As pontuações são informativas. O nome ausente requer revisão e os números dependem de confirmação conjunta no Firebird. | Validar os recortes com mais exemplos e a disponibilidade da data de criação no compartilhamento de origem. |
+| D2 | As duas consultas foram adaptadas e validadas em esquema sintético. Confirmar versão, cliente, charset, tipos dos identificadores, comportamento dos zeros iniciais e cardinalidade das junções no ambiente de homologação. Múltiplas linhas seguem para revisão. | Condiciona driver e validação. A premissa de lote homogêneo só pode ser conferida após as consultas. Definir a ação diante de tipos mistos. |
+| D3 | Normalização definida acima. A implementação preserva o original se o nome ultrapassar 255 unidades UTF-16 ou se os caminhos apontarem para o mesmo arquivo. | Sem truncamento automático. Validar limites do caminho completo e publicação exclusiva na unidade mapeada. |
+| D4 | Como resolver duplicados idênticos e conflitos de nome? Se o segundo PDF distinto aparecer após mover o primeiro, quais itens revisar e como contabilizá-los? | A detecção tardia conflita com a expectativa de manter ambos na origem. Definir o alcance da comparação entre lotes e o momento da contagem. |
+| D5 | Por quanto tempo preservar hashes e pares de identificadores após expirar o histórico? Manter pendências abertas e operações em conferência fora da prévia de expiração. | Apagar todas as evidências impede garantir deduplicação futura. Retê-las exige política aprovada. |
+| D6 | Quais campos podem ser corrigidos e como revalidá-los? | A correção manual precisa preservar a autoridade exclusiva do Firebird sobre a classificação. |
+| D7 | Como proteger banco, backups e chaves, controlar acesso aos nomes com CPF e definir frequência, local e retenção de backups? | Validar com o hospital a compatibilidade com sqlite3 e o acesso pelo Windows antes do uso operacional. |
+| D8 | Como retomar uma operação interrompida entre a gravação na rede, a atualização local e a remoção da origem? | Pode existir uma cópia íntegra sem confirmação local. A [arquitetura](ARCHITECTURE.md) propõe reconciliação. |

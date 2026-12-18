@@ -1,0 +1,125 @@
+# Arquitetura proposta
+
+O [contexto](../PROJECT_CONTEXT.md) define um monólito modular em Python. Uma estação e um processo local permitem coordenar o lote sem servidor web, API REST ou microsserviços. A estrutura abaixo é uma proposta para criação gradual conforme o [plano](ROADMAP.md).
+
+## Estrutura e dependências
+
+```text
+pyproject.toml
+.pre-commit-config.yaml
+.github/workflows/
+src/prontuarios/
+    domain/
+    application/
+    infrastructure/
+    presentation/
+    main.py
+tests/
+    unit/
+    integration/
+    fixtures/
+docs/
+```
+
+| Módulo | Responsabilidade | Dependências internas |
+| --- | --- | --- |
+| domain | Identificadores, dados de atendimento, validações, escolha de datas, nomes, conflitos e decisões de revisão | Nenhuma |
+| application | Coordenar documento, lote, revisão, histórico, relatórios e recuperação. Definir contratos mínimos para operações externas à medida que surgirem | domain |
+| infrastructure | Implementar leitura de PDF, OCR, consulta Firebird, arquivos, SQLite, exportação e backup | application e domain |
+| presentation | Apresentar dados no PySide6, receber comandos e exibir progresso | application e tipos do domain quando necessários |
+| main.py | Instanciar adaptadores e iniciar a interface | Demais módulos |
+
+O núcleo reúne domain e application. Testes devem poder acioná-lo com dados em memória sem importar Qt, abrir conexões ou instalar Tesseract. A interface não executa SQL nem decide a classificação. Criar módulos apenas na etapa em que forem usados.
+
+## Fluxo proposto
+
+1. Enumerar entradas, calcular SHA-256 e contar páginas. Renderizar primeira e última páginas para OCR. Aplicar correções somente às imagens de trabalho. Se houver uma página, reutilizar a imagem para as duas leituras.
+2. Selecionar o template, extrair campos e preservar o nome lido independentemente da pontuação. Separar a data de processamento da data lida e registrar a origem da data efetiva do relatório.
+3. Consultar o Firebird com o par de identificadores. Validar o retorno antes de construir o caminho com a data clínica correta. Tratar falha de conexão separadamente de consulta sem resultado.
+4. Comparar hash, par de identificadores e caminho com o lote e os registros disponíveis. Propõe-se preparar o lote antes de mover arquivos para detectar conflitos entre itens ainda na origem. Confirmar essa escolha em D4, pois adia a primeira movimentação.
+5. Registrar pendência, erro ou resultado da movimentação por tentativa. Para correções, conferir se o arquivo continua igual e repetir as validações afetadas, inclusive nova consulta se os identificadores mudarem.
+6. Executar o lote sequencialmente em um trabalhador separado da interface. Comunicar progresso por sinais do Qt e consultar o pedido de parada entre documentos, inclusive na preparação. Evitar compartilhar conexões SQLite entre threads.
+
+## Integridade e recuperação propostas
+
+SQLite e o compartilhamento de rede não participam de uma transação única. Para D8, o método LocalStore.transfer registra no SQLite a intenção com origem, hash e destino antes da cópia. Não manter uma transação aberta durante a operação de rede.
+
+- Copiar para um arquivo temporário exclusivo na pasta de destino. Fechar, reler e comparar SHA-256. Publicar com operação que falhe se o nome já existir, inclusive se a colisão surgir durante a cópia. Validar essa garantia na unidade mapeada.
+- Conferir o destino final, registrar a confirmação local e verificar a identidade da origem antes de removê-la. Registrar a conclusão. Se a origem tiver mudado, preservar o arquivo e sinalizar a divergência.
+- Em falha ou reinício, comparar o registro da operação com os arquivos existentes. Preservar a origem em caso de dúvida. Uma cópia publicada sem confirmação ou uma remoção malsucedida exige reconciliação antes de repetir a operação ou contabilizá-la. Não deduzir autorização para excluir uma cópia apenas pela igualdade de hash.
+
+## Dados e proteção
+
+Separar conceitualmente lotes, tentativas de processamento, documentos, pendências, digitalizadores e configurações. Isso permite guardar falhas e repetições sem somar cada tentativa aos indicadores. Manter a política dos identificadores independente da limpeza do histórico até decidir D5. Não armazenar PDFs no histórico proposto.
+
+Guardar apenas referências a segredos nas configurações. Avaliar proteção de credenciais pelo Windows e validar separadamente a criptografia do banco e das cópias com o hospital. Restringir arquivos temporários e evitar registrar imagens, texto de OCR, parâmetros SQL ou caminhos pessoais em logs. Para restauração, validar a cópia em área separada e preservar o banco anterior até conferir a recuperação.
+
+## Tecnologias por etapa
+
+Na etapa 1, o núcleo usa a biblioteca padrão e requer Python 3.13 ou superior. O grupo dev do pyproject.toml fixa as versões de Ruff, Mypy, Pytest e pre-commit. O GitHub Actions está configurado para Windows com Python 3.13 e 3.14. Reavaliar a compatibilidade ao incluir dependências nativas.
+
+O caso de uso `resolve_processing_dates` recebe um `ClinicalRecord` e as datas de digitalização e processamento. A ausência da data clínica exigida pelo tipo gera `ValueError`, sem recorrer à outra data. O resultado imutável preserva a leitura original, inclusive quando ausente. O indicador `used_processing_date` deriva dessa ausência e permanece em memória nesta etapa.
+
+Na etapa 2, o adaptador `infrastructure.pdf` usa pypdfium2 5.15.2 para renderização local. A versão 2.2 do PyMuPDF avaliada inclui dependências de análise de layout desnecessárias nesta etapa. Os metadados do pypdfium2 indicam BSD-3-Clause, Apache-2.0 e licenças de componentes incluídos. Conferir os avisos de redistribuição do PDFium e de terceiros antes de empacotar.
+
+A leitura usa os mesmos bytes em memória para SHA-256 e renderização. Cada imagem contém largura, altura e bytes RGB em escala 2 (144 dpi para unidades padrão). Em PDFs de uma página, os dois campos referenciam a mesma imagem. A escala é uma escolha técnica para leitura e poderá ser reavaliada na etapa de OCR. O leitor não interpreta o conteúdo nem elimina arquivos de hash igual.
+
+PySide6 está definido para a etapa da interface. Avaliar ReportLab para exportação e PyInstaller com Inno Setup para distribuição. Antes de adotar cada dependência, verificar compatibilidade, manutenção, licença e condições de redistribuição, inclusive dos componentes nativos.
+
+## OCR local em desenvolvimento
+
+O adaptador usa NumPy e OpenCV sem interface para filtrar ruído, binarizar por Otsu e estimar inclinações de até cinco graus pela concentração de pixels nas linhas. Testa as quatro orientações de cada página e duas escalas para localizar o título configurado. A página final tem título próprio configurável. Essa estratégia precisa ser conferida nos modelos aprovados.
+
+Cada template contém regiões relativas às dimensões da página alinhada. O Tesseract recebe PNG pela entrada padrão e devolve TSV em português sem salvar recortes. A leitura conserva texto e menor pontuação das palavras por campo. As pontuações são informativas.
+
+A lista `review_fields` indica ausência ou ambiguidade do modelo, identificadores ausentes ou não numéricos e digitalizador ausente. Lista vazia não autoriza processamento automático. A validação dos números exige que o Firebird confirme o par para o mesmo atendimento, inclusive com baixa confiança. Uma falha do executável gera `OcrError` sem expor a saída do processo.
+
+Os três modelos preliminares de `domain.templates` usam uma região de cabeçalho comum e recortes próprios para os dois identificadores. A folha final compartilhada tem uma linha centralizada. O leitor valida e remove o prefixo “DOCUMENTO DIGITALIZADO POR” antes de calcular a menor pontuação das palavras do nome. A data de digitalização vem do arquivo aberto na origem, no fuso local da estação. No Windows o leitor usa `st_birthtime`. Em Linux, quando necessário, consulta o GNU stat no mesmo descritor. Se a criação estiver indisponível, RF07 mantém a substituição registrada pela data de processamento. Uma cópia anterior à entrada pode alterar a data de criação.
+
+### Correção do nome por SQL local
+
+O método `operator_candidates("MAR%")` localiza candidatos por LIKE parametrizado. O prefixo pode incluir outros nomes. O método `correct_operator` recebe os identificadores das tentativas conferidas e o identificador do digitalizador cadastrado. Uma única transação atualiza os vínculos selecionados. A visão `history` apresenta o nome corrigido em `operator_name` e mantém o texto lido em `ocr_operator`. O Firebird permanece somente leitura.
+
+## Consulta de atendimento
+
+O caso de uso `application.lookup.lookup_encounter` recebe a extração e uma fonte que implementa `EncounterSource`. Pares incompletos ou não numéricos não chegam ao banco. A confiança do OCR não impede consultar um par numérico. A aplicação compara os dois valores retornados com os lidos, preservando zeros à esquerda e retirando espaços externos do retorno. Divergências exigem revisão até confirmar os tipos das colunas.
+
+O adaptador `infrastructure.firebird.FirebirdSource` utiliza provisoriamente `firebird-driver` 2.1.2 (MIT), isolado no extra `firebird`. O cliente nativo é uma dependência separada. Os parâmetros da conexão são recebidos em memória. O adaptador abre uma transação SNAPSHOT somente leitura, usa as duas consultas na mesma visão do banco e encerra com rollback. A conta também deve possuir somente permissões de leitura.
+
+- As consultas em RICADINT e RECADATE mantêm as junções fornecidas e recebem prontuário e registro por parâmetros posicionais. Ambas verificam o prontuário do atendimento e retornam o prontuário do paciente para conferência.
+- A projeção elimina o alias duplicado e omite filiação, nascimento, identidade e remessa. Preserva nome, CPF opcional, identificadores, código e nome do convênio. O nome do arquivo usa CONV.nome.
+- Apenas `CA.tp_atendimento` define o tipo. I usa `CA.data_hora_entrada` como internação e E como atendimento. Um tipo desconhecido ou data ausente gera inconsistência.
+- Duas linhas já bastam para detectar ambiguidade. Cada consulta lê até duas. Múltiplas linhas, inclusive repetidas pela junção com FCCTAEXT, exigem revisão. Essa junção também pode excluir atendimentos sem matrícula correspondente. Confirmar sua cardinalidade na homologação.
+- Falha de conexão ou execução invalida o resultado parcial. A aplicação distingue indisponibilidade, ausência de resultado, ambiguidade, inconsistência e entrada inválida. Não registra credenciais ou resultados em logs.
+
+## Transferência individual da etapa 5
+
+`application.filing.destination_path` calcula o destino sem acessar o disco. Usa a data clínica definida no domínio, inclusive para ano e mês. Nomes longos demais e campos obrigatórios vazios interrompem a operação. CPF informado sem qualquer dígito é inválido. Nenhum campo sofre truncamento.
+
+`infrastructure.transfer.move_pdf` recebe uma leitura de PDF, o atendimento correspondente e a pasta raiz. A validação de pendências e duplicidades entre documentos cabe à futura orquestração. Este componente opera sobre um único arquivo previamente validado.
+
+1. Conferir a origem, detectar conflito ou mesmo arquivo e criar os diretórios faltantes.
+2. Copiar em blocos para um temporário exclusivo na pasta final. Descarregar os buffers com flush e fsync, fechar e comparar o SHA-256 do temporário com o da leitura original.
+3. Publicar sem substituição. No Windows usar rename no mesmo diretório. No Linux criar um link físico para o temporário e remover o nome temporário. Se o sistema de arquivos não suportar a operação, interromper sem tentar sobrescrever.
+4. Reler destino e origem, conferir hashes, identidade, tamanho e data de modificação antes de remover a origem. O código não bloqueia outros processos. Evitar alterações concorrentes durante a transferência. A verificação e a remoção não constituem uma transação entre volumes.
+5. Se a publicação ficar incerta, uma verificação final falhar ou a remoção for recusada, devolver CHECK_DESTINATION e não desfazer a publicação. Uma interrupção pode deixar temporários ou duas cópias. O registro persistente e a reconciliação pertencem às etapas 6 e 7.
+
+## Persistência SQLite da etapa 6
+
+`open_store` abre uma conexão por contexto, habilita chaves estrangeiras e sincronização FULL e inicializa o esquema versão 1 em banco vazio. Cada método de escrita possui sua transação. O arquivo deve ficar em pasta local restrita. Novos bancos em POSIX são criados com permissão 0600. A proteção no Windows, a criptografia e a gestão de chaves ainda dependem de D7. Não usar dados reais.
+
+| Tabela | Conteúdo |
+| --- | --- |
+| batches | Início e encerramento em UTC |
+| attempts | Histórico por tentativa, origem, SHA-256, páginas, datas, OCR, confiança e dados do atendimento |
+| operators | Cadastro manual para correção do nome |
+| issues | Pendências, erros e instante de resolução |
+| transfers | Intenção, destino, verificação e resultado da movimentação |
+| completed | Hash único por conclusão e par prontuário/registro para detectar repetições |
+| settings | Somente raiz de destino e prazo de retenção em dias |
+
+Os bytes do PDF, imagens e credenciais não fazem parte do esquema. A data usada para os indicadores e a marca de substituição derivam da presença da data de criação na tentativa.
+
+`LocalStore.transfer` grava a intenção antes de chamar o componente da etapa 5. Após verificar o arquivo publicado, o componente chama a confirmação local antes de remover a origem. Um erro do SQLite nessa confirmação interrompe a remoção. A conclusão e a inserção do hash são atômicas no SQLite. Uma falha após remover a origem deixa a confirmação pendente de reconciliação. Operações incompletas e resultados CHECK_DESTINATION ficam disponíveis em `transfers_to_check`. A chamada direta de `move_pdf` continua isolada e não grava histórico.
+
+A prévia de retenção considera tentativas anteriores à data de referência menos o prazo em dias. Exclui lotes abertos, ocorrências não resolvidas e transferências incertas. Nenhuma rotina de exclusão foi habilitada.
