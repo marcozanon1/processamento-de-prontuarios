@@ -1,12 +1,129 @@
 # Processamento de prontuários
 
-Aplicação desktop em Python e PySide6 para identificar, conferir e arquivar PDFs de prontuários. O processamento integra Tesseract, consultas de leitura ao Firebird, transferência verificada e histórico SQLite.
+O **Prontuários** lê PDFs digitalizados, confere os números de prontuário e registro no sistema do hospital e organiza os documentos em pastas. Também mostra o que precisa de revisão e gera relatórios de produtividade.
 
-**Ambiente de desenvolvimento. Use apenas dados fictícios.** Ainda faltam homologação no Windows e na rede do hospital, proteção do banco local, relatórios, backup e instalador.
+> **Versão 0.1.1 para testes. Use apenas dados fictícios.** A equipe ainda precisa validar o programa no Windows e na rede do hospital. Não use prontuários reais.
 
-## Ambiente de desenvolvimento
+| O que você quer fazer? | Onde começar |
+| --- | --- |
+| Instalar e usar o programa | [Guia do usuário](#guia-do-usuário) |
+| Preparar o trabalho de hoje | [Ao abrir o programa](#ao-abrir-o-programa) |
+| Arquivar documentos | [Processar um lote](#processar-um-lote) |
+| Corrigir uma leitura ou resolver uma falha | [Revisar pendências](#revisar-pendências) · [Problemas comuns](#problemas-comuns) |
+| Consultar totais e gerar um PDF | [Relatórios de produtividade](#relatórios-de-produtividade) |
+| Proteger ou recuperar o histórico | [Backup e restauração](#backup-e-restauração) |
+| Desenvolver, testar ou gerar o instalador | [Guia técnico para programadores](#guia-técnico-para-programadores) |
 
-Use Git e Python 3.13 ou 3.14. O núcleo usa apenas a biblioteca padrão. No PowerShell, na raiz do repositório, prepare o ambiente e execute as verificações com os comandos abaixo.
+## Guia do usuário
+
+### Primeiro acesso
+
+1. Peça à equipe de informática as pastas e os dados de acesso ao banco de testes do hospital. Se precisar instalar o programa, solicite também o instalador aprovado para Windows 64 bits.
+2. Abra **Prontuários** pelo menu **Iniciar**. Se o programa ainda não estiver instalado, execute `Prontuarios-0.1.1-windows-x64.exe` e siga as instruções. Se o Windows bloquear a instalação, fale com a equipe de informática.
+3. Abra **Configurações → Geral**. Em **Pasta de destino**, clique em **Procurar**, escolha onde os documentos arquivados ficarão e clique em **Salvar configurações**. A pasta de origem é onde estão os PDFs que você vai selecionar para leitura. Mantenha as duas pastas separadas.
+
+Para atualizar, crie e verifique um [backup](#backup-e-restauração) e feche o programa antes de executar o novo instalador. Para desinstalar, feche o programa e use **Aplicativos instalados** do Windows. O histórico e os arquivos do usuário permanecem na estação.
+
+### Ao abrir o programa
+
+Confira se a pasta de destino está acessível. Depois, prepare a conexão e ative o backup. Uma sessão começa quando você abre o programa e termina quando o fecha.
+
+| Senha | Para que serve | Onde informar |
+| --- | --- | --- |
+| Senha do Firebird | Consultar o banco de dados do hospital e conferir o atendimento | **Configurações → Geral** |
+| Senha de backup | Proteger, verificar e restaurar as cópias do histórico | **Configurações → Backups** |
+
+**Conectar ao banco do hospital**
+
+1. Em **Configurações → Geral**, role até **Conexão com o Firebird**. Para o servidor 2.0.5 do hospital, mantenha **Firebird 2.x (a partir do 2.0.5)**. Se a equipe informar uma versão mais recente, a partir da 3, escolha **Firebird 3 ou superior**.
+2. Preencha **Banco**, **Usuário** e **Senha** com os dados fornecidos pela equipe de informática. Preencha **Codificação** somente se a equipe indicar um valor.
+3. Clique em **Testar conexão** e aguarde **Conexão de leitura confirmada**. É normal que o campo de senha fique vazio após o teste. Repita o teste se alterar os dados ou reabrir o programa.
+
+**Ativar o backup diário**
+
+Em **Configurações → Backups**, escolha a pasta protegida indicada pela equipe, mantenha **Backup diário** marcado, digite a senha de backup nos dois campos e clique em **Salvar e ativar senha**. Confira a data do último backup automático.
+
+Você pode usar a mesma senha de backup a cada sessão. Mantenha-a separada da senha do Firebird e guarde-a conforme a orientação do hospital. O programa não salva a senha. Se mudar de senha, as cópias antigas continuarão exigindo a senha usada na criação. **Sem a senha original, não é possível restaurar a cópia.**
+
+### Processar um lote
+
+Um lote é o conjunto de PDFs que você seleciona de uma vez. Para o primeiro teste, comece com uma cópia de um PDF fictício.
+
+1. Abra **Processamento**. Em **Modelo da primeira página**, deixe **Identificação automática** para arquivos de modelos diferentes. Se todos seguirem o mesmo modelo, você também pode escolhê-lo na lista.
+2. Clique em **Selecionar PDFs** para escolher arquivos individuais ou em **Selecionar pasta** para incluir também os PDFs das subpastas.
+3. Aguarde a prévia e confira os arquivos e os números lidos. Até aqui, os PDFs permanecem na origem.
+4. Clique em **Processar lote**. Na janela **Confirmar movimentação**, confira a quantidade de documentos e a pasta de destino antes de confirmar.
+
+   > **Ao confirmar, você autoriza a movimentação.** Para cada documento aprovado, o programa confere a cópia no destino antes de remover o PDF da origem. Se a pasta estiver errada, escolha **Não** e corrija a configuração.
+
+5. Acompanhe o resultado na tabela. Em **Histórico**, confira cada tentativa. O resultado **Movido** indica que o documento foi arquivado. Abra **Pendências** para revisar os demais casos.
+
+O programa consulta o atendimento para definir se o documento é interno ou externo. Ele organiza as pastas por tipo, ano e mês da internação ou do atendimento. Por exemplo, um atendimento externo de 9 de abril de 2025 fica em `externo\2025\4` dentro da pasta de destino.
+
+Para parar, clique em **Interromper** e aguarde a conclusão do item atual. Confira **Histórico** e **Pendências** antes de selecionar novamente os arquivos que ainda não foram lidos.
+
+### Revisar pendências
+
+1. Em **Pendências**, selecione uma ocorrência e aguarde a abertura do documento original.
+2. Confira primeiro o **Modelo**. Se você trocar o modelo, o programa limpa os campos **Prontuário** e **Registro** para uma nova leitura.
+3. Compare os dois números com o PDF. Digite somente algarismos, incluindo os zeros iniciais, ou deixe o campo vazio para o programa tentar ler novamente.
+4. Confira o **Digitalizador**, a pessoa que digitalizou o documento. Se faltar um nome, abra **Digitalizadores**, digite o nome e clique em **Cadastrar**. Volte à pendência e selecione o nome correto. Quando disponível, **Salvar digitalizador** corrige apenas o nome associado ao registro e preserva o texto lido originalmente.
+5. Quando tiver certeza dos dados, clique em **Revalidar e mover** e confira o destino. O programa verifica o arquivo original e consulta o atendimento novamente antes de arquivar.
+
+### Problemas comuns
+
+| O que aconteceu | Como proceder |
+| --- | --- |
+| A conexão falhou | Confira a rede, a versão e os dados fornecidos pela equipe. Digite a senha de novo e clique em **Testar conexão**. Se a falha persistir, procure a equipe de informática. |
+| O PDF está ausente ou alterado | Confira a pasta de origem. Se o arquivo mudou, selecione-o novamente em **Processamento** para uma nova leitura. |
+| Dois PDFs têm o mesmo prontuário e registro | Compare os documentos antes de decidir qual revalidar. Se um já estiver arquivado, preserve-o e revise o novo. Cópias idênticas também são preservadas. |
+| Já existe um arquivo com o mesmo nome no destino | Não apague nem substitua o arquivo existente. Peça ajuda para conferir as duas versões. |
+| A rede caiu durante a movimentação | Restabeleça o acesso e use **Pendências → Conferir transferências**. O programa também faz essa conferência ao abrir. Se houver duas cópias, preserve ambas e peça ajuda antes de repetir a operação. |
+| Não há resultados para exportar | Confira o período e o tipo em **Relatórios**. Em **Histórico**, veja se os documentos foram movidos. |
+
+### Relatórios de produtividade
+
+1. Abra **Relatórios** e escolha **Todo o período** ou **Personalizado**. No período personalizado, informe as datas inicial e final. As duas entram na contagem.
+2. Em **Tipo**, escolha **Todos**, **Interno** ou **Externo**. Confira os totais de prontuários e páginas por digitalizador.
+3. Com resultados na tela, clique em **Exportar PDF**. Escolha uma pasta protegida e um nome de arquivo novo. O relatório contém os nomes dos digitalizadores e os totais, sem identificação dos pacientes.
+
+**Por que o total pode ser diferente do histórico?** O histórico registra cada tentativa. O relatório conta cada documento concluído uma única vez, com o nome corrigido quando houver. O período usa a data de criação do PDF de origem. Se ela faltar, o programa usa a data de processamento e indica quantos documentos precisaram dessa substituição.
+
+### Backup e restauração
+
+**O backup guarda o histórico local, os cadastros, as pendências e as configurações do banco. Os PDFs ficam fora da cópia.** Combine com a equipe de informática como proteger a pasta dos documentos.
+
+- **Backup diário** funciona enquanto o programa está aberto e a senha está ativa. Se ainda não houver cópia automática do dia na pasta escolhida, o programa inicia uma ao ativar a senha. Ele mantém as 30 cópias automáticas mais recentes registradas nessa estação para essa pasta.
+- **Criar backup** gera uma cópia manual adicional. As cópias manuais e as anteriores à restauração ficam fora do limite de 30.
+- **Verificar cópia** permite selecionar um arquivo `.bak` e conferir se ele pode ser lido com a senha ativa. O histórico permanece intacto. Se a verificação falhar, confira a senha, o acesso à pasta e o espaço disponível.
+
+**Para restaurar com o apoio da equipe de informática**
+
+A restauração faz o histórico voltar à data da cópia. Os PDFs permanecem onde estão. Documentos arquivados depois dessa data podem deixar de aparecer no histórico e no controle de duplicidade.
+
+1. Aguarde o fim das operações. Em **Configurações → Backups**, ative a senha usada para criar a cópia. Se for uma senha antiga, desmarque **Backup diário** antes de ativá-la.
+2. Clique em **Verificar cópia** e selecione o arquivo. Só prossiga se a verificação for bem-sucedida.
+3. Clique em **Restaurar**, escolha o mesmo arquivo e confirme. Antes da troca, o programa guarda uma cópia do histórico atual com a senha da sessão.
+4. Após a reabertura, confira o histórico, as pendências, a pasta de destino e os PDFs arquivados desde a data da cópia. Resolva as diferenças antes de processar novos lotes. Teste a conexão e reative o backup diário com a senha habitual.
+
+---
+
+## Guia técnico para programadores
+
+A aplicação é um monólito modular em Python e PySide6. O processamento é local. A rede interna atende às consultas ao Firebird e ao acesso às pastas do hospital.
+
+| Diretório | Responsabilidade |
+| --- | --- |
+| [domain](src/prontuarios/domain/) | Modelos de leitura, classificação e datas |
+| [application](src/prontuarios/application/) | Casos de uso, lotes, validação, arquivamento e relatórios |
+| [infrastructure](src/prontuarios/infrastructure/) | PDF, OCR, Firebird, SQLite, transferência e backup |
+| [presentation](src/prontuarios/presentation/) | Telas e tarefas em segundo plano com Qt |
+| [main.py](src/prontuarios/main.py) | Inicialização, bloqueio da instância e reabertura após restauração |
+| [installer](installer/) | Montagem do pacote Windows, dependências e verificação offline |
+
+### Ambiente de desenvolvimento
+
+Use Git e Python 3.13 ou 3.14. As dependências estão em [pyproject.toml](pyproject.toml). O núcleo usa apenas a biblioteca padrão. No PowerShell, na raiz do repositório, prepare o ambiente e execute as verificações com os comandos abaixo.
 
 ```powershell
 python -m venv .venv
@@ -19,36 +136,19 @@ python -m pre_commit run --all-files
 
 Mantenha o ambiente virtual ativo ao criar commits. Os hooks locais executam Ruff, conferência de formatação, Mypy e Pytest. Para rodar apenas os testes, use `python -m pytest`. O GitHub Actions foi configurado para executar as mesmas verificações no Windows em pushes e pull requests.
 
-## Abrir a interface
+### Executar a aplicação
 
-Com o ambiente virtual ativo e a instalação acima concluída, execute:
+Com o ambiente virtual ativo, inicie a interface pelo terminal.
 
 ```powershell
 prontuarios
 ```
 
-Também é possível executar `python -m prontuarios.main`. O aplicativo cria `historico.sqlite` na pasta de dados locais do aplicativo indicada pelo Qt. **Use somente dados fictícios. O SQLite ainda não está criptografado.**
+Também é possível executar `python -m prontuarios.main`. O aplicativo cria `historico.sqlite` na pasta de dados locais do aplicativo indicada pelo Qt.
 
-### Processar um lote
+### Leitura de PDFs em Python
 
-1. Em **Configurações**, salve uma pasta absoluta de destino. Informe o banco de homologação, usuário e senha e clique em **Testar conexão**. O teste não busca pacientes. Uma conexão validada fica disponível durante a sessão. As credenciais não são gravadas no SQLite.
-2. Em **Processamento**, escolha identificação automática ou selecione um modelo. Selecione PDFs ou uma pasta para iniciar a prévia, incluindo subpastas. A prévia não movimenta arquivos.
-3. Confira a tabela e clique em **Processar lote**. Confirme o destino. O aplicativo verifica os hashes e consulta o Firebird antes da transferência. **Cada PDF validado é removido da origem após a confirmação de integridade no destino.**
-4. Acompanhe os resultados na tabela e em **Histórico**. **Interromper** conclui o item da fase atual antes de parar. Os documentos já preparados que ainda precisam de movimentação ficam em **Pendências**. Selecione novamente os que ainda não foram lidos.
-
-### Retomar pendências
-
-Em **Pendências**, selecione uma ocorrência para conferir o PDF original. Alterar o modelo limpa os números. Preencha prontuário e registro ou deixe em branco para nova leitura. Se necessário, escolha um nome cadastrado em **Digitalizadores**. Use **Revalidar e mover** para conferir o hash e consultar o Firebird novamente. Cada tentativa mantém seu próprio histórico.
-
-Lotes mistos são aceitos. Dois PDFs distintos com o mesmo par ficam para revisão antes de qualquer movimentação. Se um já estava arquivado, somente o novo fica pendente. Cópias idênticas não são excluídas automaticamente. Conflitos de nome nunca sobrescrevem o arquivo existente.
-
-Ao reabrir o aplicativo, transferências interrompidas são conferidas em segundo plano. **Conferir transferências** repete essa operação sem excluir arquivos. Se a origem e o destino existirem, confira as duas cópias antes de qualquer intervenção. A limpeza do histórico continua desativada.
-
-Para OCR, instale o Tesseract com português conforme a seção abaixo. O teste de conexão requer cliente Firebird compatível. Os testes gráficos automatizados usam Qt em modo sem tela.
-
-## Leitura de PDFs em Python
-
-Após a instalação, use `read_selection` com uma lista de caminhos para PDFs ou pastas. Exemplo com uma pasta de testes sintéticos:
+Após a instalação, use `read_selection` com uma lista de caminhos para PDFs ou pastas. O exemplo percorre uma pasta de testes sintéticos.
 
 ```python
 from pathlib import Path
@@ -63,17 +163,26 @@ for result in read_selection([Path("amostras")]):
 
 A busca percorre subpastas sem seguir links simbólicos ou junções encontrados na árvore. Cada resultado identifica o arquivo em `path`. Consuma um resultado por vez para evitar acumular imagens na memória.
 
-## OCR local
+### OCR local
 
 Instale localmente Tesseract com os dados de português e disponibilize o executável no PATH. Confira se `tesseract --list-langs` inclui `por`. Execute `python -m pytest tests/integration/test_tesseract.py -v` para testar o mecanismo com modelos sintéticos. Sem o executável, esses testes são pulados. A CI inclui uma execução dedicada no Ubuntu.
 
 A função `prontuarios.infrastructure.ocr.extract` recebe um `PdfReading` e usa por padrão os três modelos preliminares de `domain.templates`. Uma sequência de modelos pode ser fornecida explicitamente. Para correção manual, informe `manual_template` e, se necessário, `manual_turns` em quartos de volta anti-horários. Não há modelos hospitalares homologados. Os exemplos de coordenadas em testes são exclusivamente fictícios.
 
-## Consulta ao Firebird
+### Consulta ao Firebird
 
-A etapa 4 usa o extra opcional `firebird` instalado no comando de desenvolvimento acima. Os testes em `python -m pytest tests/integration/test_firebird.py` simulam a conexão. Para acessar uma base de homologação, é necessário um cliente nativo compatível com o servidor e com a arquitetura do Python, uma conta restrita à leitura e uma base autorizada com dados fictícios. A versão do servidor do hospital ainda precisa ser confirmada.
+Em **Configurações → Geral → Conexão com o Firebird**, escolha a versão do **servidor**. O instalador 0.1.1 inclui os dois drivers e o cliente nativo 5.0.4 x64. Quem executa pelo código-fonte deve atualizar o ambiente com `python -m pip install -e ".[desktop]" --group dev` e disponibilizar uma biblioteca cliente compatível.
 
-O exemplo abaixo recebe a extração de OCR e os parâmetros de conexão em memória. Não grave credenciais no repositório. O retorno é um atendimento validado ou um motivo de falha. As pendências de OCR, como ausência de digitalizador, continuam válidas mesmo quando a consulta encontra um atendimento.
+| Servidor | Opção na tela | Driver Python |
+| --- | --- | --- |
+| Hospital, 2.0.5, e demais 2.x a partir dessa versão | Firebird 2.x (a partir do 2.0.5), padrão inicial | FDB 2.0.4 |
+| 3, 4 e 5 | Firebird 3 ou superior | firebird-driver 2.1.2 |
+
+Informe o banco no formato `servidor:alias` ou `servidor/porta:alias`. A codificação é opcional. Se o administrador indicar uma, informe o nome Firebird, como `WIN1252` ou `UTF8`. Confira acentos na homologação. Editar a conexão exige novo teste. Os parâmetros ficam na memória da sessão e o aplicativo não repete o login com outro driver.
+
+Use somente uma conta de leitura e uma base de homologação com dados fictícios. **O Firebird 2.x usa autenticação legada sem criptografia nativa do tráfego.** Restrinja o acesso a uma conexão protegida e aprovada pela equipe de infraestrutura. Consulte a [referência de autenticação do Firebird](https://firebirdsql.org/docs/html/en/refdocs/fbconf/firebird-configuration-reference.html). Os testes automatizados simulam a conexão.
+
+O exemplo abaixo usa a seleção padrão do hospital. Para Firebird 3 ou superior, passe também `legacy=False` a `FirebirdSource`. A função recebe a extração de OCR e os parâmetros de conexão em memória. Não grave credenciais no repositório. O retorno é um atendimento validado ou um motivo de falha. As pendências de OCR, como ausência de digitalizador, continuam válidas mesmo quando a consulta encontra um atendimento.
 
 ```python
 from prontuarios.application.lookup import Encounter, LookupIssue, lookup_encounter
@@ -88,9 +197,9 @@ def consultar(
     return lookup_encounter(extracao, origem)
 ```
 
-## Renomeação e movimentação
+### Renomeação e movimentação
 
-Use `prontuarios.application.filing.destination_path(atendimento, raiz)` para calcular o caminho sem alterar arquivos. Exemplo para um atendimento externo com CPF ausente:
+Use `prontuarios.application.filing.destination_path(atendimento, raiz)` para calcular o caminho sem alterar arquivos. Para um atendimento externo fictício sem CPF, o caminho relativo pode ser o seguinte.
 
 ```text
 externo/2025/4/PACIENTE TESTE_SEM-CPF_2025-04-09_123_456_PLANO TESTE.pdf
@@ -100,11 +209,11 @@ A operação `prontuarios.infrastructure.transfer.move_pdf(leitura, atendimento,
 
 Somente `MOVED` indica movimentação concluída. `SAME_FILE` e `CONFLICT` preservam os arquivos existentes. Em `CHECK_DESTINATION`, confira as duas localizações antes de repetir a operação. Para registrar a operação no banco local, use o método `LocalStore.transfer` descrito abaixo.
 
-## Persistência local
+### Persistência local
 
-A etapa 6 usa SQLite da biblioteca padrão. **Use somente dados fictícios nesta versão.** O banco ainda não possui criptografia própria. Os testes de persistência rodam com `python -m pytest tests/integration/test_storage.py`.
+A persistência usa SQLite da biblioteca padrão. O banco e os arquivos temporários locais exigem um volume protegido com acesso restrito. A aplicação não configura nem verifica a criptografia desse volume. Os testes de persistência rodam com `python -m pytest tests/integration/test_storage.py`.
 
-Exemplo com um banco temporário de teste:
+O exemplo cria e reabre um banco temporário de teste.
 
 ```python
 from pathlib import Path
@@ -127,13 +236,40 @@ Use `save_attempt` para registrar uma tentativa e `transfer` para mover um docum
 
 A limpeza está desativada. Configurar um prazo em dias permite consultar `expired_attempts` sem remover registros, identificadores ou PDFs.
 
-## Como revisar o projeto
+### Recuperação e retenção
+
+O arquivo `historico.sqlite` contém o histórico. O catálogo `historico.backups.sqlite` controla o agendamento e a rotação por pasta. O temporizador verifica o dia local a cada minuto enquanto a senha está ativa. Use uma pasta protegida em outro disco para os backups.
+
+Antes da restauração, encerre as operações e feche outros programas que acessem o banco. O aplicativo valida a cópia em área separada, cria e verifica `prontuarios-anterior-*.bak` junto ao banco com a senha da sessão e só então substitui o histórico. Uma falha de validação impede a troca. O catálogo permanece separado.
+
+Se o banco estiver ilegível e impedir a abertura, preserve o SQLite, seus arquivos auxiliares e o catálogo em local protegido, com o aplicativo fechado. Em uma instalação com banco novo, selecione a pasta, ative a senha original e siga o procedimento de [restauração](#backup-e-restauração). Confira as movimentações posteriores à cópia antes de liberar novos lotes.
+
+### Distribuição e verificação no Windows
+
+O instalador fica em `dist/` após a compilação local ou no artefato do fluxo de distribuição. O [roteiro de homologação](docs/HOMOLOGACAO.md) detalha a compilação com NSIS, o fluxo manual **Instalador de homologação** no GitHub Actions e os ensaios de rede. O pacote instala o programa por usuário em `%LOCALAPPDATA%\Programs\Prontuarios`. A versão de teste não tem assinatura digital.
+
+Antes da instalação, compare o SHA-256 do executável com o valor da versão obtido por um canal confiável. Execute o comando na pasta que contém o instalador.
+
+```powershell
+Get-FileHash .\Prontuarios-0.1.1-windows-x64.exe -Algorithm SHA256
+```
+
+Após instalar, execute a autoverificação no PowerShell. Ela usa arquivos sintéticos temporários e carrega as duas APIs do cliente Firebird sem consultar o servidor. Confira a mensagem de sucesso e o código de saída zero.
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Prontuarios\app\python.exe" -B -m iniciar --verificar
+$LASTEXITCODE
+```
+
+Ainda é necessário homologar a instalação em Windows limpo, a proteção do volume, o acesso ao servidor de testes e a movimentação na unidade mapeada, inclusive após desconexão.
+
+### Como revisar o projeto
 
 1. Consulte o [contexto original](PROJECT_CONTEXT.md) e as [instruções de desenvolvimento](AGENTS.md).
 2. Confira os [requisitos e as decisões pendentes](docs/REQUIREMENTS.md), em especial o tratamento de duplicidades e a retenção de identificadores.
 3. Avalie a [arquitetura proposta](docs/ARCHITECTURE.md) e os mecanismos de recuperação de falhas.
 4. Revise o [plano incremental](docs/ROADMAP.md) e os critérios de aceitação das próximas etapas.
 
-## Privacidade
+### Privacidade
 
 Use dados fictícios ou anonimizados no desenvolvimento e apenas dados sintéticos nos testes automatizados. Não envie dados reais, credenciais ou documentos médicos a agentes de IA ou serviços externos. Mantenha prontuários, bancos locais, backups e segredos fora do repositório.

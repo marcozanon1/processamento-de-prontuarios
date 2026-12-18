@@ -11,6 +11,11 @@ from typing import Literal
 from prontuarios.application.batch import DUPLICATE, PAIR_CONFLICT, WAITING, Review
 from prontuarios.application.filing import destination_path
 from prontuarios.application.lookup import Encounter, LookupIssue
+from prontuarios.application.reports import (
+    OperatorTotals,
+    ProductivityReport,
+    ReportFilter,
+)
 from prontuarios.domain.ocr import Extraction
 from prontuarios.infrastructure.pdf import PdfError, PdfReading
 from prontuarios.infrastructure.schema import SCHEMA
@@ -206,6 +211,27 @@ class LocalStore:
                 kind = "error" if lookup is LookupIssue.UNAVAILABLE else "review"
                 self._issue(attempt, kind, lookup.value)
             return attempt
+
+    def productivity(self, filters: ReportFilter) -> ProductivityReport:
+        start, end = filters.period or (date.min, date.max)
+        # MOVED and the unique completed hash are committed together. Other
+        # attempts may share the hash but never contribute to these sums.
+        rows = self._db.execute(
+            """SELECT operator_name, sum(record_type='interno'),
+                      sum(record_type='externo'), sum(pages), sum(used_processing_date)
+               FROM history
+               WHERE outcome='MOVED' AND reporting_date BETWEEN ? AND ?
+                 AND (? IS NULL OR record_type=?)
+               GROUP BY operator_name
+               ORDER BY operator_name COLLATE NOCASE, operator_name""",
+            (
+                start.isoformat(),
+                end.isoformat(),
+                filters.record_type,
+                filters.record_type,
+            ),
+        )
+        return ProductivityReport(filters, tuple(OperatorTotals(*row) for row in rows))
 
     def history(self, batch_id: int | None = None) -> list[sqlite3.Row]:
         if batch_id is None:

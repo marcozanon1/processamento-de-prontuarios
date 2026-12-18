@@ -2,6 +2,7 @@ from collections.abc import Iterator
 from datetime import date, datetime
 from unittest.mock import MagicMock, call, patch
 
+import fdb  # type: ignore[import-untyped]
 import pytest
 from firebird import driver  # type: ignore[import-untyped]
 
@@ -15,7 +16,14 @@ from prontuarios.infrastructure.firebird import (
     FirebirdSource,
 )
 
-SOURCE = FirebirdSource("synthetic", "test", "fake-password", "UTF8")
+
+@pytest.fixture(params=[True, False], ids=["2.x", "3+"])
+def source(request: pytest.FixtureRequest) -> FirebirdSource:
+    return FirebirdSource(
+        "synthetic", "test", "fake-password", "UTF8", legacy=request.param
+    )
+
+
 OCR = Extraction(
     TEMPLATES[0], Reading("123", 1), Reading("456", 2), Reading("TESTE", 4)
 )
@@ -33,24 +41,64 @@ EXTERNAL = (
 
 
 @pytest.fixture
-def connection() -> Iterator[MagicMock]:
-    with patch.object(driver, "connect") as connect, patch.object(driver, "tpb") as tpb:
-        tpb.return_value = b"read"
-        yield connect.return_value.__enter__.return_value
+def connection(source: FirebirdSource) -> Iterator[MagicMock]:
+    with (
+        patch.object(driver, "connect") as modern,
+        patch.object(fdb, "connect") as legacy,
+        patch.object(driver, "tpb", return_value=b"read") as tpb,
+    ):
+        active, unused = (legacy, modern) if source.legacy else (modern, legacy)
+        con = active.return_value
+        yield con
+        unused.assert_not_called()
+        if source.legacy:
+            tpb.assert_not_called()
+            readonly = bytes(
+                (
+                    fdb.isc_tpb_version3,
+                    fdb.isc_tpb_read,
+                    fdb.isc_tpb_wait,
+                    fdb.isc_tpb_concurrency,
+                )
+            )
+            legacy.assert_called_once_with(
+                dsn=source.database,
+                user=source.user,
+                password=source.password,
+                charset=source.charset,
+                fb_library_name=None,
+                isolation_level=readonly,
+            )
+        else:
+            tpb.assert_called_once_with(
+                driver.Isolation.SNAPSHOT, access_mode=driver.TraAccessMode.READ
+            )
+            readonly = b"read"
+            modern.assert_called_once_with(
+                source.database,
+                user=source.user,
+                password=source.password,
+                charset=source.charset,
+            )
+        con.begin.assert_called_once_with(readonly)
+        con.cursor.return_value.close.assert_called_once_with()
+        con.rollback.assert_called_once_with()
+        con.commit.assert_not_called()
+        con.close.assert_called_once_with()
 
 
 def cursor(connection: MagicMock) -> MagicMock:
-    result: MagicMock = connection.cursor.return_value.__enter__.return_value
+    result: MagicMock = connection.cursor.return_value
     return result
 
 
 @pytest.mark.parametrize("internal", [True, False])
 def test_same_low_confidence_ocr_for_both_types(
-    connection: MagicMock, internal: bool
+    source: FirebirdSource, connection: MagicMock, internal: bool
 ) -> None:
     cur = cursor(connection)
     cur.fetchmany.side_effect = [[INTERNAL], []] if internal else [[], [EXTERNAL]]
-    result = lookup_encounter(OCR, SOURCE)
+    result = lookup_encounter(OCR, source)
     assert isinstance(result, Encounter)
     assert result.patient_name == "TESTE"
     assert result.cpf == (None if internal else "00000000000")
@@ -63,11 +111,7 @@ def test_same_low_confidence_ocr_for_both_types(
     assert (result.clinical.visit_date is None) == internal
     assert (result.clinical.admission_date is None) != internal
     assert "TESTE" not in repr(result)
-    assert "fake-password" not in repr(SOURCE)
-    driver.tpb.assert_called_once_with(
-        driver.Isolation.SNAPSHOT, access_mode=driver.TraAccessMode.READ
-    )
-    connection.begin.assert_called_once_with(b"read")
+    assert "fake-password" not in repr(source)
     assert cur.execute.call_args_list == [
         call(INTERNAL_SQL, ("123", "456")),
         call(EXTERNAL_SQL, ("123", "456")),
@@ -75,8 +119,6 @@ def test_same_low_confidence_ocr_for_both_types(
     for sql in (INTERNAL_SQL, EXTERNAL_SQL):
         assert sql.strip().startswith("SELECT")
         assert ".PRONT = ? AND " in sql and ".reg = ?" in sql
-    connection.rollback.assert_called_once_with()
-    connection.commit.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -89,10 +131,13 @@ def test_same_low_confidence_ocr_for_both_types(
     ],
 )
 def test_no_unique_result(
-    connection: MagicMock, rows: list[list[tuple[object, ...]]], issue: LookupIssue
+    source: FirebirdSource,
+    connection: MagicMock,
+    rows: list[list[tuple[object, ...]]],
+    issue: LookupIssue,
 ) -> None:
     cursor(connection).fetchmany.side_effect = rows
-    assert lookup_encounter(OCR, SOURCE) is issue
+    assert lookup_encounter(OCR, source) is issue
 
 
 @pytest.mark.parametrize(
@@ -108,41 +153,54 @@ def test_no_unique_result(
         (7, None),
     ],
 )
-def test_inconsistent_result(connection: MagicMock, index: int, value: object) -> None:
+def test_inconsistent_result(
+    source: FirebirdSource, connection: MagicMock, index: int, value: object
+) -> None:
     row: list[object] = list(INTERNAL)
     row[index] = value
     cursor(connection).fetchmany.side_effect = [[tuple(row)], []]
-    assert lookup_encounter(OCR, SOURCE) is LookupIssue.INCONSISTENT
+    assert lookup_encounter(OCR, source) is LookupIssue.INCONSISTENT
 
 
-def test_second_query_failure_discards_first(connection: MagicMock) -> None:
+def test_second_query_failure_discards_first(
+    source: FirebirdSource, connection: MagicMock
+) -> None:
     cursor(connection).fetchmany.side_effect = [
         [INTERNAL],
-        driver.DatabaseError("test"),
+        (fdb if source.legacy else driver).DatabaseError("test"),
     ]
-    assert lookup_encounter(OCR, SOURCE) is LookupIssue.UNAVAILABLE
-    connection.rollback.assert_called_once_with()
+    assert lookup_encounter(OCR, source) is LookupIssue.UNAVAILABLE
 
 
-def test_connection_failure() -> None:
-    with patch.object(driver, "connect", side_effect=driver.DatabaseError("test")):
-        assert lookup_encounter(OCR, SOURCE) is LookupIssue.UNAVAILABLE
+def test_connection_failure(source: FirebirdSource) -> None:
+    active, other = (fdb, driver) if source.legacy else (driver, fdb)
+    with (
+        patch.object(active, "connect", side_effect=active.DatabaseError("test")),
+        patch.object(other, "connect") as unused,
+        patch.object(driver, "tpb", return_value=b"read"),
+    ):
+        assert lookup_encounter(OCR, source) is LookupIssue.UNAVAILABLE
+        unused.assert_not_called()
 
 
 @pytest.mark.parametrize("invalid", [None, Reading("1O3", 99), Reading("", None)])
-def test_invalid_input_skips_connection(invalid: Reading | None) -> None:
-    with patch.object(driver, "connect") as connect:
+def test_invalid_input_skips_connection(
+    source: FirebirdSource, invalid: Reading | None
+) -> None:
+    with (
+        patch.object(driver, "connect") as connect,
+        patch.object(fdb, "connect") as legacy,
+    ):
         extraction = Extraction(TEMPLATES[1], invalid, OCR.registration)
-        assert lookup_encounter(extraction, SOURCE) is LookupIssue.INVALID_IDENTIFIERS
+        assert lookup_encounter(extraction, source) is LookupIssue.INVALID_IDENTIFIERS
         connect.assert_not_called()
+        legacy.assert_not_called()
 
 
-def test_connection_only_queries_constant(connection: MagicMock) -> None:
+def test_connection_only_queries_constant(
+    source: FirebirdSource, connection: MagicMock
+) -> None:
     cur = cursor(connection)
     cur.fetchone.return_value = (1,)
-    SOURCE.check_connection()
+    source.check_connection()
     cur.execute.assert_called_once_with("SELECT 1 FROM RDB$DATABASE")
-    driver.tpb.assert_called_once_with(
-        driver.Isolation.SNAPSHOT, access_mode=driver.TraAccessMode.READ
-    )
-    connection.rollback.assert_called_once_with()

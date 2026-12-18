@@ -1,0 +1,61 @@
+name: Instalador de homologação
+on: workflow_dispatch
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: sudo apt-get update && sudo apt-get install -y nsis 7zip tesseract-ocr tesseract-ocr-por libegl1 libxkbcommon0 libgl1
+      - run: python -m pip install ".[desktop]" --group dev
+      - run: python -m pre_commit run --all-files
+      - run: python installer/build.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prontuarios-windows-x64
+          path: dist/Prontuarios-*
+          if-no-files-found: error
+
+  verify:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: prontuarios-windows-x64
+      - name: Instalar sem Python externo, verificar e desinstalar
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Get-Item .\Prontuarios-*.exe
+          $digest = (Get-Content "$($installer.FullName).sha256").Split(' ')[0]
+          if ((Get-FileHash $installer).Hash -ne $digest) { throw 'SHA-256 divergente' }
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $process = Start-Process $installer.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($process.ExitCode) { throw 'Falha ao instalar' }
+          $dir = "$env:LOCALAPPDATA\Programs\Prontuarios"
+          $app = "$dir\app"
+          $manifest = Get-Item .\Prontuarios-*.manifest.sha256
+          if ((Get-FileHash $manifest).Hash -ne (Get-FileHash "$app\manifest.sha256").Hash) {
+            throw 'Manifesto divergente'
+          }
+          foreach ($line in Get-Content $manifest) {
+            $hash, $path = $line -split '  ', 2
+            if ((Get-FileHash -LiteralPath "$app\$path").Hash -ne $hash) {
+              throw 'Conteúdo instalado divergente'
+            }
+          }
+          & "$app\python.exe" -B -m iniciar --verificar
+          if ($LASTEXITCODE) { throw 'Falha no teste offline' }
+          Set-Content "$dir\preservar.txt" 'teste'
+          $uninstall = Start-Process "$dir\Desinstalar.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($uninstall.ExitCode -or (Test-Path "$app\python.exe") -or
+              !(Test-Path "$dir\preservar.txt")) { throw 'Falha ao desinstalar' }

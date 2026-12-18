@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QStackedWidget,
     QTableWidgetItem,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -31,6 +32,7 @@ from prontuarios.domain.templates import TEMPLATES
 from prontuarios.infrastructure.firebird import FirebirdSource
 from prontuarios.infrastructure.storage import LocalStore
 from prontuarios.infrastructure.transfer import TransferStatus
+from prontuarios.presentation.backups import BackupPanel
 from prontuarios.presentation.jobs import (
     FIELD_NAMES,
     BatchJob,
@@ -38,6 +40,7 @@ from prontuarios.presentation.jobs import (
     Original,
     Preview,
 )
+from prontuarios.presentation.reports import Reports
 from prontuarios.presentation.widgets import STYLE, Table, button, icon, label, panel
 
 
@@ -45,6 +48,7 @@ class MainWindow(QMainWindow):
     def __init__(self, store: LocalStore):
         super().__init__()
         self.store = store
+        self.restore_request: tuple[Path, str] | None = None
         self.batch: BatchJob | None = None
         self.source: FirebirdSource | None = None
         self.entries: list[Path | PdfError] = []
@@ -87,6 +91,7 @@ class MainWindow(QMainWindow):
                 ("Processamento", "files", self._processing),
                 ("Pendências", "pending", self._pending),
                 ("Histórico", "history", self._history),
+                ("Relatórios", "reports", self._reports),
                 ("Digitalizadores", "people", self._operators),
                 ("Configurações", "settings", self._settings),
             ]
@@ -226,7 +231,7 @@ class MainWindow(QMainWindow):
             widget.setEnabled(not running)
         self.stop.setEnabled(running)
         self.process.setEnabled(not running and bool(self.entries))
-        for index in (1, 3, 4):
+        for index in (1, 4, 5):
             self.group.button(index).setEnabled(not running)
         self.recheck.setEnabled(not running)
 
@@ -357,6 +362,10 @@ class MainWindow(QMainWindow):
         )
         column.addWidget(self.history)
 
+    def _reports(self, column: QVBoxLayout) -> None:
+        self.reports = Reports(self.store.database_path)
+        column.addWidget(self.reports)
+
     def _operators(self, column: QVBoxLayout) -> None:
         card, area = panel()
         area.addWidget(label("Novo digitalizador", "subheading"))
@@ -385,6 +394,7 @@ class MainWindow(QMainWindow):
                 )
 
     def refresh(self) -> None:
+        self.reports.refresh()
         self.operators.setRowCount(0)
         self.operator_choice.clear()
         self.operator_choice.addItem("Manter o nome lido")
@@ -519,7 +529,23 @@ class MainWindow(QMainWindow):
         except sqlite3.Error:
             self.notice.setText("Falha ao salvar a correção.")
 
-    def _settings(self, column: QVBoxLayout) -> None:
+    def _settings(self, layout: QVBoxLayout) -> None:
+        tabs = QTabWidget()
+        layout.addWidget(tabs)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        general = QWidget()
+        column = QVBoxLayout(general)
+        scroll.setWidget(general)
+        tabs.addTab(scroll, "Geral")
+        self.backups = BackupPanel(self.store.database_path)
+        self.backups.restore.connect(self._restore)
+        self.backups.notice.connect(self.statusBar().showMessage)
+        tabs.addTab(self.backups, "Backups")
+        if self.backups.settings.enabled:
+            self.statusBar().showMessage(
+                "Backup diário aguardando senha em Configurações → Backups."
+            )
         card, area = panel()
         area.addWidget(label("Armazenamento local", "subheading"))
         form = QFormLayout()
@@ -548,12 +574,20 @@ class MainWindow(QMainWindow):
         card, area = panel()
         area.addWidget(label("Conexão com o Firebird", "subheading"))
         form = QFormLayout()
+        self.server_version = QComboBox()
+        self.server_version.addItem("Firebird 2.x (a partir do 2.0.5)", True)
+        self.server_version.addItem("Firebird 3 ou superior", False)
+        self.server_version.currentIndexChanged.connect(self._forget_connection)
+        self.charset = QLineEdit()
+        self.charset.setPlaceholderText("Opcional · WIN1252 ou UTF8, por exemplo")
         self.database = QLineEdit()
         self.database.setPlaceholderText("Servidor e banco de homologação")
         self.login = QLineEdit()
         self.password = QLineEdit()
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
+        form.addRow("Versão", self.server_version)
         form.addRow("Banco", self.database)
+        form.addRow("Codificação", self.charset)
         form.addRow("Usuário", self.login)
         form.addRow("Senha", self.password)
         area.addLayout(form)
@@ -561,7 +595,7 @@ class MainWindow(QMainWindow):
         self.test_button.clicked.connect(self.test_connection)
         area.addWidget(self.test_button, 0, Qt.AlignmentFlag.AlignLeft)
         self.connection_status = label("Teste a conexão para usá-la nesta sessão.")
-        for edit in (self.database, self.login, self.password):
+        for edit in (self.database, self.charset, self.login, self.password):
             edit.textEdited.connect(self._forget_connection)
         area.addWidget(self.connection_status)
         column.addWidget(card)
@@ -594,13 +628,13 @@ class MainWindow(QMainWindow):
             self.database.text().strip(),
             self.login.text().strip(),
             self.password.text(),
+            charset=self.charset.text().strip().upper() or None,
+            legacy=self.server_version.currentData(),
         )
         self.password.clear()
-        self.test_button.setEnabled(False)
         self.connection_status.setText("Testando conexão…")
         self.source = None
-        for edit in (self.database, self.login, self.password):
-            edit.setEnabled(False)
+        self._set_connection_enabled(False)
         self.test_job = ConnectionTest(source)
         self.test_job.result.connect(self._tested)
         self.test_job.finished.connect(self._test_finished)
@@ -625,16 +659,45 @@ class MainWindow(QMainWindow):
         if self.test_job:
             self.test_job.deleteLater()
             self.test_job = None
-        self.test_button.setEnabled(True)
-        for edit in (self.database, self.login, self.password):
-            edit.setEnabled(True)
+        self._set_connection_enabled(True)
+
+    def _set_connection_enabled(self, enabled: bool) -> None:
+        self.test_button.setEnabled(enabled)
+        for edit in (
+            self.server_version,
+            self.database,
+            self.charset,
+            self.login,
+            self.password,
+        ):
+            edit.setEnabled(enabled)
+
+    def _restore(self, archive: Path, password: str) -> None:
+        if self._running():
+            self.backups.status.setText("Aguarde as operações em andamento.")
+            return
+        self.restore_request = (archive, password)
+        self.close()
+
+    def _running(self) -> bool:
+        return bool(
+            self.backups.job
+            or self.preview
+            or self.test_job
+            or self.original
+            or self.batch
+            or self.reports.query
+            or self.reports.job
+        )
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        if self.preview or self.test_job or self.original or self.batch:
+        if self._running():
             self.interrupt()
             self.statusBar().showMessage("Aguarde a conclusão da operação para fechar.")
             event.ignore()
             return
+        self.backups.timer.stop()
+        self.backups.secret = ""
         self.document.close()
         super().closeEvent(event)
 
@@ -677,7 +740,7 @@ class MainWindow(QMainWindow):
             return
         root = self.store.settings()["destination_root"]
         if not root or not Path(root).is_absolute() or not self.source:
-            self.group.button(4).click()
+            self.group.button(5).click()
             self.connection_status.setText(
                 "Salve uma pasta de destino absoluta e teste a conexão nesta sessão."
             )

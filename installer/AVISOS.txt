@@ -1,0 +1,17 @@
+Prontuários para Windows x64 · Versão de homologação com dados fictícios
+
+O pacote usa o Python incorporável (LICENSE.txt) e distribuições binárias
+listadas em windows.lock.json. Os avisos dos pacotes Python acompanham os
+respectivos diretórios .dist-info e os arquivos do PDFium.
+
+Qt, PySide6 e Shiboken são usados como bibliotecas dinâmicas. Os textos
+LGPL-3.txt e GPL-3.txt acompanham esta cópia. É permitida a substituição
+das bibliotecas compatíveis e a engenharia reversa para depurar alterações
+nesses componentes. Fontes do Qt e das ligações Python disponíveis em
+https://download.qt.io/archive/qt/ e https://code.qt.io/cgit/pyside/pyside-setup.git/
+
+Tesseract e dados do português possuem avisos em tesseract-license.txt e
+por-license.txt. Veja também leptonica-license.txt. As origens dos binários
+e do modelo são indicadas no manifesto windows.lock.json.
+O cliente Firebird acompanha os avisos client/IDPLicense.txt e client/IPLicense.txt.
+Não há servidor Firebird incluído. Usar somente ambiente de homologação.

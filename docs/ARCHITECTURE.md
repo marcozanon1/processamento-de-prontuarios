@@ -8,6 +8,7 @@ O [contexto](../PROJECT_CONTEXT.md) define um monólito modular em Python. Uma e
 pyproject.toml
 .pre-commit-config.yaml
 .github/workflows/
+installer/
 src/prontuarios/
     domain/
     application/
@@ -64,7 +65,7 @@ Na etapa 2, o adaptador `infrastructure.pdf` usa pypdfium2 5.15.2 para renderiza
 
 A leitura usa os mesmos bytes em memória para SHA-256 e renderização. Cada imagem contém largura, altura e bytes RGB em escala 2 (144 dpi para unidades padrão). Em PDFs de uma página, os dois campos referenciam a mesma imagem. A escala é uma escolha técnica para leitura e poderá ser reavaliada na etapa de OCR. O leitor não interpreta o conteúdo nem elimina arquivos de hash igual.
 
-A interface usa PySide6 com os módulos Essentials e PDF. Avaliar ReportLab para exportação e PyInstaller com Inno Setup para distribuição. Antes de adotar cada dependência, verificar compatibilidade, manutenção, licença e condições de redistribuição, inclusive dos componentes nativos.
+A interface usa PySide6 com os módulos Essentials e PDF. A distribuição usa o Python incorporável e NSIS conforme a etapa 11. Antes de adotar cada dependência, verificar compatibilidade, manutenção, licença e condições de redistribuição, inclusive dos componentes nativos.
 
 ## OCR local em desenvolvimento
 
@@ -84,7 +85,12 @@ O método `operator_candidates("MAR%")` localiza candidatos por LIKE parametriza
 
 O caso de uso `application.lookup.lookup_encounter` recebe a extração e uma fonte que implementa `EncounterSource`. Pares incompletos ou não numéricos não chegam ao banco. A confiança do OCR não impede consultar um par numérico. A aplicação compara os dois valores retornados com os lidos, preservando zeros à esquerda e retirando espaços externos do retorno. Divergências exigem revisão até confirmar os tipos das colunas.
 
-O adaptador `infrastructure.firebird.FirebirdSource` utiliza provisoriamente `firebird-driver` 2.1.2 (MIT), isolado no extra `firebird`. O cliente nativo é uma dependência separada. Os parâmetros da conexão são recebidos em memória. O adaptador abre uma transação SNAPSHOT somente leitura, usa as duas consultas na mesma visão do banco e encerra com rollback. A conta também deve possuir somente permissões de leitura.
+O adaptador `infrastructure.firebird.FirebirdSource` seleciona uma única API conforme a versão informada na sessão. Os extras `firebird` e `desktop` incluem os dois drivers.
+
+- Para 2.x a partir do 2.0.5, o padrão `legacy=True` usa [FDB 2.0.4](https://pypi.org/project/fdb/2.0.4/) (MIT). A manutenção é limitada e a descrição da distribuição enfatiza o Firebird 2.5. A compatibilidade com 2.0.5 foi exercitada com o cliente 5.0.4 e um servidor temporário dessa versão antiga. O TPB combina leitura, espera e concorrência para isolamento SNAPSHOT.
+- Para 3 ou superior, `legacy=False` usa [firebird-driver 2.1.2](https://pypi.org/project/firebird-driver/2.1.2/) (MIT). A API configura SNAPSHOT com acesso READ. Não há tentativa automática de outro driver em caso de falha.
+
+O cliente nativo é uma dependência separada. Os parâmetros da conexão são recebidos em memória. O adaptador abre uma transação SNAPSHOT somente leitura, usa as duas consultas na mesma visão do banco e encerra com rollback. A conta também deve possuir somente permissões de leitura.
 
 - As consultas em RICADINT e RECADATE mantêm as junções fornecidas e recebem prontuário e registro por parâmetros posicionais. Ambas verificam o prontuário do atendimento e retornam o prontuário do paciente para conferência.
 - A projeção elimina o alias duplicado e omite filiação, nascimento, identidade e remessa. Preserva nome, CPF opcional, identificadores, código e nome do convênio. O nome do arquivo usa CONV.nome.
@@ -106,7 +112,7 @@ O adaptador `infrastructure.firebird.FirebirdSource` utiliza provisoriamente `fi
 
 ## Persistência SQLite da etapa 6
 
-`open_store` abre uma conexão por contexto, habilita chaves estrangeiras e sincronização FULL e inicializa o esquema versão 1 em banco vazio. Cada método de escrita possui sua transação. O arquivo deve ficar em pasta local restrita. Novos bancos em POSIX são criados com permissão 0600. A proteção no Windows, a criptografia e a gestão de chaves ainda dependem de D7. Não usar dados reais.
+`open_store` abre uma conexão por contexto, habilita chaves estrangeiras e sincronização FULL e inicializa o esquema versão 1 em banco vazio. Cada método de escrita possui sua transação. O arquivo deve ficar em pasta local restrita. Novos bancos em POSIX são criados com permissão 0600. D7 exige volume protegido e validação das permissões no Windows. Não usar dados reais.
 
 | Tabela | Conteúdo |
 | --- | --- |
@@ -126,7 +132,7 @@ A prévia de retenção considera tentativas anteriores à data de referência m
 
 ## Interface da etapa 8
 
-`main.py` inicializa Qt e abre o SQLite em AppLocalDataLocation. A janela recebe o armazenamento local e mantém a conexão na thread da interface. Os componentes gráficos ficam em `presentation`. O extra `desktop` inclui os pacotes PySide6 Essentials e PDF e o driver provisório do Firebird.
+`main.py` inicializa Qt e abre o SQLite em AppLocalDataLocation. A janela recebe o armazenamento local e mantém a conexão na thread da interface. Os componentes gráficos ficam em `presentation`. O extra `desktop` inclui os pacotes PySide6 Essentials e PDF e ambos os drivers Firebird.
 
 A prévia usa QThread para descoberta, leitura e OCR sem movimentação, consulta hospitalar ou gravação de lotes. Os sinais atualizam a tabela e o progresso. A interrupção é consultada entre documentos. O teste do Firebird usa uma conexão própria em segundo plano e consulta apenas uma constante em transação de leitura. A senha é apagada do campo ao iniciar o teste. Após sucesso, os parâmetros de conexão são mantidos somente na memória da sessão.
 
@@ -150,3 +156,29 @@ Na abertura da aplicação, antes de um lote e pelo comando de conferência, o s
 | Destino previamente verificado e íntegro, origem ausente e pasta da origem acessível | Concluir no SQLite e registrar o hash uma única vez. |
 | Origem íntegra e destino ausente | Registrar falha de transferência para revalidação manual. |
 | Duas cópias, divergência, falta de confirmação ou acesso incerto | Manter para conferência sem concluir nem repetir a movimentação. |
+
+## Relatórios da etapa 9
+
+O módulo `application.reports` valida o intervalo inclusivo e reúne os totais em um resultado imutável. A consulta parametrizada `LocalStore.productivity` usa `history.reporting_date` e agrupa pelo valor exato de `operator_name`, incluindo correções. O filtro `MOVED` seleciona a tentativa concluída. A transação que registra esse estado também insere o SHA-256 único em `completed`, inclusive na reconciliação. Outras tentativas com o mesmo hash ficam fora dos totais.
+
+Ao abrir a tela, mudar filtros ou recarregar o histórico visível, a consulta usa uma thread com conexão SQLite própria. Apenas a solicitação mais recente pode atualizar a tabela. A exportação recebe o resultado exibido e usa uma thread própria, sem conexão ao SQLite. O adaptador `infrastructure.report_pdf` usa QTextDocument e QPdfWriter do Qt já instalado para paginar a tabela A4 e gerar o conteúdo em memória. A gravação usa criação exclusiva. O relatório contém nomes de digitalizadores e deve ser armazenado em local protegido.
+
+## Backup e recuperação da etapa 10
+
+A política em `application.backups` usa o dia local. O painel ativa o temporizador após confirmação da senha e não inicia operações sobrepostas. Os trabalhos de cópia, verificação e restauração usam QThread. O adaptador usa a API de backup do sqlite3 com conexão própria. O instantâneo local é fechado antes da gravação na pasta escolhida. O histórico inclui o cadastro, as configurações do banco, os hashes e as transferências. Não inclui PDFs ou senhas.
+
+O arquivo de formato versionado contém cabeçalho, sal aleatório de 16 bytes, nonce aleatório de 12 bytes, dados cifrados e etiqueta de autenticação de 16 bytes. O cabeçalho completo é autenticado. O adaptador usa AES-256-GCM em blocos e Argon2id com 64 MiB, três iterações e quatro vias para derivar a chave. A dependência [cryptography 51.0.1](https://pypi.org/project/cryptography/51.0.1/) da PyCA tem licença Apache-2.0 ou BSD-3-Clause e distribuições para Windows e Linux compatíveis com as versões de Python do projeto. Conferir as licenças dos componentes nativos ao empacotar.
+
+O arquivo é criado sem sobrescrita, sincronizado, relido e decifrado em pasta temporária restrita junto ao banco. Somente após autenticar o conteúdo o adaptador confere versão, objetos do esquema, configurações, integridade SQLite e chaves estrangeiras. Na criação compara também o SHA-256 com o instantâneo. Os temporários contêm dados em claro e exigem volume protegido. Falhas ou interrupções podem deixar arquivos incompletos. Não utilizar uma cópia sem verificação.
+
+O catálogo separado `historico.backups.sqlite` guarda a pasta e o agendamento da estação, além de data, nome e SHA-256 das cópias automáticas verificadas por pasta. Restaurar o histórico não reverte o catálogo. A rotação só remove excedentes registrados com nome automático e hash correspondente. Uma divergência interrompe a limpeza. Perder o catálogo impede a rotação das cópias antigas. Não há limpeza do histórico.
+
+QLockFile limita a execução a uma instância por pasta local. A restauração requer operações encerradas e conexões fechadas. O candidato é validado no volume do banco. Arquivos auxiliares SQLite pendentes impedem a troca. Antes da substituição atômica por `os.replace`, o sistema cria e verifica uma cópia criptografada da versão anterior. A aplicação reabre o banco e executa a conferência normal da etapa 7. A restauração não move nem exclui PDFs. A estação precisa de espaço para o candidato, os instantâneos de verificação e a cópia anterior.
+
+## Distribuição da etapa 11
+
+O [Python incorporável](https://docs.python.org/3.14/using/windows.html#the-embeddable-package) permite gerar no Linux uma instalação privada para Windows x64, com busca de módulos limitada por `python314._pth`. O [NSIS](https://nsis.sourceforge.io/License) gera o instalador por usuário e a remoção explícita dos arquivos do programa. A escolha permite conferir separadamente as DLLs e os módulos distribuídos. A pasta de dados da aplicação é independente da instalação em `%LOCALAPPDATA%\Programs\Prontuarios`.
+
+O script `installer/build.py` usa a seleção de módulos em `modules.txt`, as versões de `pyproject.toml` e os hashes em `windows.lock.json`. A montagem ocorre em pasta temporária nova. O script impede a inclusão de extensões de dados locais, preserva os avisos de licença dos pacotes e produz inventário dos arquivos instalados e SHA-256 do executável. Nenhuma dependência é baixada durante a instalação. O programa não instala serviços nem altera o PATH do sistema.
+
+O ponto de entrada `iniciar.py` define caminhos locais para o [Tesseract](https://github.com/tesseract-ocr/tesseract/releases/tag/5.5.0), o [modelo em português](https://github.com/tesseract-ocr/tessdata_fast/tree/4.1.0) e o [cliente Firebird](https://github.com/FirebirdSQL/firebird/releases/tag/v5.0.4). Os dois drivers recebem o mesmo caminho de `fbclient.dll`. O pacote inclui o plugin de autenticação legada para a série 2.x. O cliente mantém sua configuração padrão de autenticação. Nenhuma configuração do servidor é alterada. O servidor, o motor embarcado e os bancos de exemplo não são distribuídos. A verificação offline carrega a biblioteca do cliente pelas duas APIs sem abrir conexão. Conferir as [obrigações do Qt](https://www.qt.io/licensing/open-source-lgpl-obligations), os componentes nativos, os avisos e a disponibilidade dos códigos-fonte correspondentes antes de liberar a distribuição.

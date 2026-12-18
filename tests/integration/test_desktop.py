@@ -47,9 +47,10 @@ def test_settings_and_registration(tmp_path: Path) -> None:
     with open_store(path) as store:
         window = MainWindow(store)
         window.show()
-        for index in range(5):
+        for index in range(6):
             window.group.button(index).click()
             assert window.pages.currentIndex() == index
+            wait_for(lambda: window.reports.query is None)
         window.destination.setText(str(tmp_path))
         window.days.setValue(42)
         window.save_settings()
@@ -148,6 +149,8 @@ def test_firebird_test_never_saves_password(tmp_path: Path, success: bool) -> No
         ),
     ):
         window = MainWindow(store)
+        assert window.server_version.currentData() is True
+        window.charset.setText(" win1252 ")
         window.database.setText("test")
         window.login.setText("tester")
         window.password.setText("synthetic-secret")
@@ -155,6 +158,17 @@ def test_firebird_test_never_saves_password(tmp_path: Path, success: bool) -> No
         wait_for(lambda: window.test_job is None)
         assert not window.password.text()
         assert ("confirmada" in window.connection_status.text()) == success
+        if success:
+            assert window.source and window.source.legacy
+            assert window.source.charset == "WIN1252"
+            window.server_version.setCurrentIndex(1)
+            assert window.source is None
+            window.password.setText("synthetic-secret")
+            window.test_button.click()
+            wait_for(lambda: window.test_job is None)
+            assert window.source and not window.source.legacy
+            QTest.keyClicks(window.charset, "x")
+            assert window.source is None
         window.close()
     assert b"synthetic-secret" not in path.read_bytes()
 
@@ -275,3 +289,176 @@ def test_preview_hash_prevents_moving_changed_file(tmp_path: Path) -> None:
         assert window.pending.rowCount() == 1
         lookup.assert_not_called()
         window.close()
+
+
+def test_productivity_screen_and_export(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from PySide6.QtCore import QDate
+    from PySide6.QtPdf import QPdfDocument
+
+    from prontuarios.application.lookup import Encounter
+    from prontuarios.domain.dates import ClinicalRecord, RecordType
+    from prontuarios.infrastructure.transfer import TransferStatus
+
+    first = date(2025, 4, 30)
+    last = date(2025, 5, 1)
+    clinical = date(2024, 1, 1)
+    internal = ClinicalRecord(RecordType.INTERNAL, admission_date=clinical)
+    external = ClinicalRecord(RecordType.EXTERNAL, visit_date=clinical)
+    with open_store(tmp_path / "reports.sqlite") as store:
+        batch = store.start_batch()
+        for number, (name, scan, record) in enumerate(
+            [
+                ("ERRO OCR", first, internal),
+                ("Equipe A", None, external),
+                ("Equipe B", last, external),
+                ("Equipe B", clinical, external),
+            ],
+            1,
+        ):
+            path = tmp_path / f"{number}.pdf"
+            with pdfium.PdfDocument.new() as doc:
+                for _ in range(number):
+                    doc.new_page(595, 842)
+                doc.save(path)
+            pdf = read_pdf(path)
+            assert isinstance(pdf, PdfReading)
+            pdf = replace(pdf, creation_date=scan)
+            encounter = Encounter(
+                str(number), "12", "Paciente Teste", None, "01", "Teste", record
+            )
+            ocr = Extraction(
+                TEMPLATES[0],
+                Reading(str(number), 85),
+                Reading("12", 90),
+                Reading(name, 80),
+                scan,
+            )
+            attempt = store.save_attempt(batch, pdf, last, ocr, encounter)
+            if number == 1:
+                store.correct_operator([attempt], store.add_operator("Equipe A"))
+            assert (
+                store.transfer(attempt, pdf, encounter, tmp_path)
+                is TransferStatus.MOVED
+            )
+            repeated = store.save_attempt(batch, pdf, last, ocr, encounter)
+            store.add_issue(repeated, "error", "Erro de teste")
+        store.finish_batch(batch)
+        window = MainWindow(store)
+        window.show()
+        window.group.button(3).click()
+        view = window.reports
+        wait_for(lambda: view.query is None)
+        assert [c.text() for c in view.counts] == ["4", "10", "1", "3"]
+        view.period.setCurrentIndex(1)
+        view.start.setDate(QDate(2025, 4, 30))
+        view.end.setDate(QDate(2025, 5, 1))
+        wait_for(lambda: view.query is None)
+        assert [c.text() for c in view.counts] == ["3", "6", "1", "2"]
+        assert view.note.text().endswith("1")
+        assert view.table.rowCount() == 2
+        for index, expected in enumerate(
+            [["Equipe A", "1", "1", "2", "3"], ["Equipe B", "0", "1", "1", "3"]]
+        ):
+            for column, text in enumerate(expected):
+                cell = view.table.item(index, column)
+                assert cell and cell.text() == text
+        view.kind.setCurrentIndex(2)
+        wait_for(lambda: view.query is None)
+        assert [c.text() for c in view.counts] == ["2", "5", "0", "2"]
+        target = tmp_path / "report.pdf"
+        with patch(
+            "prontuarios.presentation.reports.QFileDialog.getSaveFileName",
+            return_value=(str(target.with_suffix("")), ""),
+        ):
+            view.export.click()
+            wait_for(lambda: view.job is None)
+            data = target.read_bytes()
+            view.export.click()
+            wait_for(lambda: view.job is None)
+            assert "existente" in view.status.text() and target.read_bytes() == data
+        doc_pdf = QPdfDocument()
+        doc_pdf.load(str(target))
+        content = " ".join(doc_pdf.getAllText(0).text().split())
+        doc_pdf.close()
+        for snippet in (
+            "30/04/2025 a 01/05/2025",
+            "Tipo Externo",
+            "substituta: 1",
+            "Equipe A 0 1 1 2",
+            "Equipe B 0 1 1 3",
+            "Total 0 2 2 5",
+        ):
+            assert snippet in content
+        assert "Paciente" not in content
+        view.kind.setCurrentIndex(1)
+        wait_for(lambda: view.query is None)
+        assert [c.text() for c in view.counts] == ["1", "1", "1", "0"]
+        view.start.setDate(view.end.date())
+        wait_for(lambda: view.query is None)
+        assert not view.table.rowCount() and not view.export.isEnabled()
+        view.start.setDate(QDate(2025, 5, 2))
+        assert "inicial" in view.note.text() and not view.export.isEnabled()
+        window.close()
+
+
+def test_backup_session_and_restore(tmp_path: Path) -> None:
+    from PySide6.QtWidgets import QMessageBox, QTabWidget
+
+    from prontuarios.main import recover
+
+    path = tmp_path / "historico.sqlite"
+    with open_store(path) as store:
+        store.add_operator("TESTE A")
+        window = MainWindow(store)
+        window.show()
+        window.group.button(5).click()
+        tabs = window.findChild(QTabWidget)
+        assert tabs
+        tabs.setCurrentIndex(1)
+        view = window.backups
+        view.folder.setText(str(tmp_path))
+        view.daily.setChecked(True)
+        view.password.setText("sintética")
+        view.apply.click()
+        assert not view.job and not view.secret
+        view.confirm.setText("sintética")
+        view.apply.click()
+        wait_for(lambda: view.job is None)
+        assert not view.password.text() and not view.confirm.text()
+        assert view.settings.last_success == date.today()
+        view.check_daily()
+        assert view.job is None
+        assert len(list(tmp_path.glob("*-automatico-*.bak"))) == 1
+        view.manual.click()
+        wait_for(lambda: view.job is None)
+        archive = next(tmp_path.glob("*-manual-*.bak"))
+        store.add_operator("TESTE B")
+        with patch(
+            "prontuarios.presentation.backups.QFileDialog.getOpenFileName",
+            return_value=(str(archive), ""),
+        ):
+            view.verify.click()
+            wait_for(lambda: view.job is None)
+            assert "íntegra" in view.status.text()
+            with patch.object(
+                QMessageBox, "question", return_value=QMessageBox.StandardButton.No
+            ):
+                view.recover.click()
+                assert window.isVisible() and not window.restore_request
+            with patch.object(
+                QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes
+            ):
+                view.recover.click()
+        assert not window.isVisible() and not view.secret
+        request = window.restore_request
+        assert request is not None
+    assert recover(path, *request)
+    with open_store(path) as reopened:
+        assert len(reopened.operators()) == 1
+        new_window = MainWindow(reopened)
+        assert new_window.backups.daily.isChecked()
+        assert not new_window.backups.secret
+        assert new_window.backups.settings.last_success == date.today()
+        new_window.close()

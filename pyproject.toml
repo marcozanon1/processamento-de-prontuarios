@@ -1,15 +1,15 @@
 [project]
 name = "prontuarios"
-version = "0.1.0"
+version = "0.1.1"
 requires-python = ">=3.13"
-dependencies = ["pypdfium2==5.15.2", "numpy==2.5.5", "opencv-python-headless==5.1.0.95"]
+dependencies = ["cryptography==51.0.1", "pypdfium2==5.15.2", "numpy==2.5.5", "opencv-python-headless==5.1.0.95"]
 
 [project.gui-scripts]
 prontuarios = "prontuarios.main:main"
 
 [project.optional-dependencies]
-desktop = ["PySide6-Essentials==6.12.1", "PySide6-Pdf==6.12.1.140", "firebird-driver==2.1.2"]
-firebird = ["firebird-driver==2.1.2"]
+desktop = ["PySide6-Essentials==6.12.1", "PySide6-Pdf==6.12.1.140", "firebird-driver==2.1.2", "fdb==2.0.4"]
+firebird = ["firebird-driver==2.1.2", "fdb==2.0.4"]
 
 [dependency-groups]
 dev = [
@@ -20,14 +20,14 @@ dev = [
 ]
 
 [tool.ruff]
-src = ["src"]
+src = ["src", "."]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
 
 [tool.mypy]
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "installer"]
 mypy_path = "src"
 
 [tool.pytest.ini_options]

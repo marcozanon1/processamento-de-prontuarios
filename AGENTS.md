@@ -9,17 +9,17 @@
 
 ## Estado atual
 
-- As etapas 1 a 5, 7 e 8 estão implementadas e foram verificadas em Linux. O fluxo integrado inclui três modelos de OCR, consulta ao Firebird, processamento em lote, movimentação verificada, retomada de pendências e interface PySide6.
+- As etapas 1 a 5 e 7 a 10 estão implementadas e foram verificadas em Linux. O fluxo integrado inclui três modelos de OCR, consulta ao Firebird, processamento em lote, movimentação verificada, retomada de pendências e interface PySide6.
 - A persistência SQLite da etapa 6 está integrada. Permanecem pendentes a política de retenção dos identificadores de duplicidade e a proteção do banco local. A limpeza está desativada, mesmo com prazo configurado. Permita apenas a prévia de expiração.
-- A próxima etapa planejada é a 9, relatórios de produtividade e exportação em PDF (RF10). As etapas 10 e 11 abrangem backup, recuperação, instalador e homologação.
-- A aplicação ainda está em desenvolvimento. Falta validar o Windows, o cliente e a versão do Firebird do hospital, as consultas no ambiente de homologação e a unidade de rede mapeada.
+- A etapa 9 inclui relatórios de produtividade e exportação em PDF (RF10). A etapa 10 inclui backup e recuperação (RF11 e RF12). O instalador Windows x64 da etapa 11 foi gerado e conferido parcialmente em Linux e Wine. A homologação segue pendente. Consulte docs/HOMOLOGACAO.md.
+- A aplicação ainda está em desenvolvimento. O servidor do hospital é Firebird 2.0.5. O instalador 0.1.1 usa FDB para 2.x a partir de 2.0.5 e firebird-driver para 3 ou superior. Preserve a seleção explícita sem repetir login com outro driver. O cliente 5.0.4 foi testado localmente com servidor 2.0.5 em Linux. Falta homologar a combinação em Windows, a proteção do tráfego, a codificação, as consultas no hospital e a unidade mapeada.
 
 ## Arquitetura e desenvolvimento
 
 - Mantenha o monólito modular em `src/prontuarios/`. Concentre regras em `domain`, casos de uso em `application`, adaptadores em `infrastructure` e interface em `presentation`. Componha a aplicação em `main.py`.
 - Mantenha o núcleo independente do Qt e dos drivers. Use tipos explícitos e identificadores em inglês. Escreva a interface em português brasileiro.
 - Execute OCR, consultas e transferências fora da thread da interface. Use uma conexão SQLite por thread e transações curtas, sem mantê-las abertas durante operações de rede.
-- Centralize dependências em `pyproject.toml`. Verifique compatibilidade, manutenção e licença antes de adicionar pacotes.
+- Centralize dependências em `pyproject.toml`. Verifique compatibilidade, manutenção e licença antes de adicionar pacotes. Mantenha os hashes de distribuição em installer/windows.lock.json e a lista de módulos em installer/modules.txt atualizados. Não versione build/ ou dist/.
 
 ## Regras que devem ser preservadas
 
@@ -34,6 +34,7 @@
 
 - Use exclusivamente dados fictícios ou anonimizados no desenvolvimento. Nos testes automatizados, use dados sintéticos, diretórios temporários e Firebird simulado. Nunca conecte a CI à rede hospitalar.
 - Não envie prontuários, dados pessoais ou credenciais a agentes de IA ou serviços externos. Não inclua dados pessoais, caminhos identificáveis ou segredos nos logs.
-- Mantenha `examples/`, PDFs, consultas locais fornecidas, bancos, backups e credenciais fora do Git. Não grave senhas do Firebird no SQLite. O banco local ainda não está criptografado.
+- Mantenha `examples/`, PDFs, consultas locais fornecidas, bancos, backups e credenciais fora do Git. Não grave senhas do Firebird no SQLite. O SQLite não possui criptografia própria. Manter banco, catálogo e temporários em volume protegido e validar a proteção no Windows.
+- Criptografar cada backup com senha por sessão. Nunca salvar a senha. Executar o automático diariamente com o aplicativo aberto após ativação da senha. Manter os últimos 30 automáticos da pasta e preservar manuais e cópias anteriores à restauração. Restaurar com conexões fechadas, após verificação de integridade e cópia do banco atual. Não alterar PDFs.
 - Após cada implementação, com o ambiente virtual ativo, execute `python -m pre_commit run --all-files` para verificar Ruff, formatação, Mypy e Pytest. Confira também `git diff --check`.
 - Para testes de OCR, confirme que `tesseract --list-langs` inclui `por`. Registre testes ignorados, falhas e limitações do ambiente. Valide mudanças da interface com os testes gráficos e confira visualmente as telas alteradas.

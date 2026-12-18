@@ -32,8 +32,9 @@ QPushButton#primary {background:#08776e;color:white;border:1px solid #08776e;}
 QPushButton#primary:hover {background:#08635b;}
 QPushButton:disabled, QPushButton#primary:disabled {background:#e7edf1;
 color:#6c7e8a;border-color:#dbe4eb;}
-QLineEdit,QSpinBox,QComboBox {background:white;border:1px solid #c6d5df;
+QLineEdit,QSpinBox,QDateEdit,QComboBox {background:white;border:1px solid #c6d5df;
 border-radius:6px;padding:8px;}
+QDateEdit:disabled {background:#f4f7fa;color:#718392;}
 QLineEdit:focus,QSpinBox:focus,QComboBox:focus {border-color:#08776e;}
 QHeaderView::section {background:#e9f0f5;border:none;padding:11px;
 color:#42596a;font-weight:600;}
@@ -50,6 +51,7 @@ def icon(name: str, color: str = "#d1e6ec", size: int = 22) -> QIcon:
         "files": "M6 3h8l5 5v13H6ZM14 3v6h5M9 13h7M9 17h5",
         "pending": "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 7v6m0 3v1",
         "history": "M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2",
+        "reports": "M3 3v18h18M8 16v-5m5 5V5m5 11V8",
         "people": "M9 4a4 4 0 1 0 0 8a4 4 0 1 0 0-8M2 21v-2a7 5 0 0 1 14 0v2M16 5a4 4 0 0 1 0 7m2 3q4 1 4 6",  # noqa: E501
         "settings": "M3 6h4m4 0h10M3 18h10m4 0h4M9 4a2 2 0 1 0 0 4a2 2 0 1 0 0-4M15 16a2 2 0 1 0 0 4a2 2 0 1 0 0-4",  # noqa: E501
         "folder": "M2 6q0-2 2-2h5l3 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2ZM2 10h20",

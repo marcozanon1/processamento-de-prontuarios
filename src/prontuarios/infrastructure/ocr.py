@@ -16,6 +16,7 @@ from prontuarios.domain.templates import TEMPLATES
 from prontuarios.infrastructure.pdf import PageImage, PdfReading
 
 type Image = NDArray[np.uint8]
+TESSERACT = "tesseract"
 
 
 class OcrError(RuntimeError):
@@ -58,7 +59,7 @@ def _read(image: Image, *, line: bool = False, label: str | None = None) -> Read
     try:
         process = subprocess.run(
             [
-                "tesseract",
+                TESSERACT,
                 "stdin",
                 "stdout",
                 "-l",
@@ -68,6 +69,7 @@ def _read(image: Image, *, line: bool = False, label: str | None = None) -> Read
                 "tsv",
             ],
             input=encoded.tobytes(),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             capture_output=True,
             timeout=30,
             check=True,

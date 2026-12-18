@@ -1,6 +1,9 @@
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
 
+import fdb  # type: ignore[import-untyped]
 from firebird import driver  # type: ignore[import-untyped]
 
 from prontuarios.application.lookup import (
@@ -70,47 +73,70 @@ class FirebirdSource:
     user: str
     password: str
     charset: str | None = None
+    legacy: bool = True
+
+    @contextmanager
+    def _cursor(self) -> Iterator[fdb.Cursor | driver.Cursor]:
+        """Use the selected API once, with one read-only snapshot for both queries."""
+        try:
+            if self.legacy:
+                tpb = bytes(
+                    (
+                        fdb.isc_tpb_version3,
+                        fdb.isc_tpb_read,
+                        fdb.isc_tpb_wait,
+                        fdb.isc_tpb_concurrency,
+                    )
+                )
+                connection = fdb.connect(
+                    dsn=self.database,
+                    user=self.user,
+                    password=self.password,
+                    charset=self.charset,
+                    fb_library_name=driver.driver_config.fb_client_library.value
+                    or None,
+                    isolation_level=tpb,
+                )
+            else:
+                tpb = driver.tpb(
+                    driver.Isolation.SNAPSHOT, access_mode=driver.TraAccessMode.READ
+                )
+                connection = driver.connect(
+                    self.database,
+                    user=self.user,
+                    password=self.password,
+                    charset=self.charset,
+                )
+            with closing(connection):
+                connection.begin(tpb)
+                try:
+                    with closing(connection.cursor()) as cursor:
+                        yield cursor
+                finally:
+                    connection.rollback()
+        except (
+            fdb.Error,
+            driver.Error,
+            OSError,
+            ValueError,
+            RuntimeError,
+            TypeError,
+            AttributeError,
+            LookupError,
+        ):
+            raise LookupUnavailable from None
 
     def find(self, medical_record: str, registration: str) -> list[Encounter]:
         rows: list[tuple[object, ...]] = []
-        try:
-            with driver.connect(
-                self.database,
-                user=self.user,
-                password=self.password,
-                charset=self.charset,
-            ) as connection:
-                connection.begin(
-                    driver.tpb(
-                        driver.Isolation.SNAPSHOT, access_mode=driver.TraAccessMode.READ
-                    )
-                )
-                try:
-                    with connection.cursor() as cursor:
-                        for sql in (INTERNAL_SQL, EXTERNAL_SQL):
-                            cursor.execute(sql, (medical_record, registration))
-                            rows.extend(cursor.fetchmany(2))
-                finally:
-                    connection.rollback()
-        except (driver.Error, OSError, ValueError, RuntimeError, TypeError):
-            raise LookupUnavailable from None
-
+        with self._cursor() as cursor:
+            for sql in (INTERNAL_SQL, EXTERNAL_SQL):
+                cursor.execute(sql, (medical_record, registration))
+                rows.extend(cursor.fetchmany(2))
         return [_encounter(row) for row in rows]
 
     def check_connection(self) -> None:
         """Test read access without fetching any patient data."""
-        with driver.connect(
-            self.database, user=self.user, password=self.password, charset=self.charset
-        ) as connection:
-            connection.begin(
-                driver.tpb(
-                    driver.Isolation.SNAPSHOT, access_mode=driver.TraAccessMode.READ
-                )
-            )
-            try:
-                with connection.cursor() as cursor:
-                    cursor.execute("SELECT 1 FROM RDB$DATABASE")
-                    if cursor.fetchone() != (1,):
-                        raise LookupUnavailable
-            finally:
-                connection.rollback()
+        with self._cursor() as cursor:
+            cursor.execute("SELECT 1 FROM RDB$DATABASE")
+            if cursor.fetchone() != (1,):
+                raise LookupUnavailable

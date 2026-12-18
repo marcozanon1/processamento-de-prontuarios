@@ -1,6 +1,6 @@
 # Plano incremental de desenvolvimento
 
-Etapas 1 e 2 implementadas. Etapa 3 implementada localmente para os três layouts. Etapa 4 validada em ambiente local com dados fictícios. Etapa 5 validada em diretórios temporários locais. Etapa 6 iniciada. Etapas 7 e 8 implementadas e verificadas em Linux. Ainda falta homologar a interface e a integração no Windows. As decisões D1 a D8 estão em [Requisitos](REQUIREMENTS.md). Uma dependência pendente limita a aceitação da parte afetada. Testes simulados não comprovam compatibilidade com o ambiente hospitalar.
+Etapas 1 e 2 implementadas. Etapa 3 implementada localmente para os três layouts. Etapa 4 validada em ambiente local com dados fictícios. Etapa 5 validada em diretórios temporários locais. Etapa 6 iniciada. Etapas 7 a 10 implementadas e verificadas em Linux. Instalador da etapa 11 gerado para Windows x64, com homologação pendente. Ainda falta homologar a interface e a integração no Windows. As decisões D1 a D8 estão em [Requisitos](REQUIREMENTS.md). Uma dependência pendente limita a aceitação da parte afetada. Testes simulados não comprovam compatibilidade com o ambiente hospitalar.
 
 ## Critérios comuns a todas as etapas
 
@@ -50,7 +50,15 @@ Uma amostra por modelo não permite estimar a taxa de erro. A pontuação é inf
 
 **Verificação local** — 45 testes automatizados passaram, incluindo 19 da etapa 4 com Firebird simulado. Ruff, formatação, Mypy e verificação das dependências passaram. Em verificação manual separada, o Firebird 3.0.11 embarcado no Linux com base temporária sintética retornou o interno, o externo e nenhum atendimento para o par ausente. A transação somente leitura recusou escrita. O servidor hospitalar não foi acessado.
 
-**Homologação pendente** — Confirmar versão e cliente do hospital, charset, privilégios da conta e resultados das junções em homologação Windows com dados fictícios. O driver é provisório.
+**Compatibilidade a partir do instalador 0.1.1** — Os testes automatizados simulam as duas APIs. Em ensaios manuais separados no Linux com Python 3.14, cada combinação abaixo passou na consulta da constante, nas consultas de interno, externo e par ausente, na preservação dos zeros à esquerda e na recusa de alteração de um registro sintético. A validação usou UTF8.
+
+| Firebird | Ensaio local | Driver |
+| --- | --- | --- |
+| 2.0.5.13206 | Servidor local em 127.0.0.1 com cliente 5.0.4 | FDB 2.0.4 |
+| 2.5.9 | Embarcado | FDB 2.0.4 |
+| 3.0.11, 4.0.7 e 5.0.4 | Embarcados, cada um com seu cliente | firebird-driver 2.1.2 |
+
+**Homologação pendente** — Validar no Windows a conexão protegida com o servidor 2.0.5 de homologação, o charset, os privilégios da conta e os resultados das junções com dados fictícios. A versão 2.1 e outras revisões intermediárias não foram ensaiadas individualmente.
 
 ## 5. Nome e movimentação
 
@@ -82,19 +90,36 @@ Uma amostra por modelo não permite estimar a taxa de erro. A pontuação é inf
 
 **Implementação e verificação local** — A interface executa o lote confirmado em segundo plano, permite interrupção e apresenta o PDF ao lado dos campos de correção. A suíte Linux passou com 96 testes, incluindo 13 de lote e 9 gráficos. Ruff, Mypy e pre-commit passaram. Em verificação manual separada com Qt sem tela, Firebird 3 embarcado, dados fictícios e Tesseract, a aplicação movimentou uma cópia temporária, confirmou o SHA-256 e gravou a conclusão no SQLite.
 
-**Aceite no Windows pendente** — Validar os controles, o cliente Firebird do hospital, os caminhos, as permissões e o comportamento da unidade mapeada. Usar somente dados fictícios. Relatórios e backups permanecem nas etapas próprias.
+**Aceite no Windows pendente** — Validar os controles, o cliente Firebird do hospital, os caminhos, as permissões e o comportamento da unidade mapeada. Usar somente dados fictícios. Os relatórios estão descritos na etapa 9 e os backups na etapa 10.
 
 ## 9. Relatórios
 
 - Integrar a área de relatórios e a exportação de RF10.
 - **Aceite** — Comparar tela e PDF com totais calculados previamente por digitalizador, páginas e tipo. Combinar filtros de período e classificação em dados com datas clínicas e de digitalização diferentes, substituição registrada e reprocessamento sem recontagem.
 
+**Verificação local** — Em Linux com Python 3.14, quatro conclusões sintéticas somaram dez páginas. O intervalo inclusivo selecionou três prontuários e seis páginas. Com o filtro externo, a tela e o PDF mostraram dois prontuários e cinco páginas, um com data substituta. O teste cobre correção de nome, tentativas repetidas com erro, período inválido, resultado vazio e preservação de arquivo existente. A inspeção visual incluiu a janela mínima e um PDF de três páginas com 75 digitalizadores fictícios. Ruff, formatação, Mypy, os 97 testes (sem omissões) e `git diff --check` passaram. Homologação no Windows pendente.
+
 ## 10. Backup e recuperação
 
 - Concluir D7 e implementar RF11 e as configurações restantes de RF12.
 - **Aceite** — Executar backup manual e automático segundo a configuração aprovada, verificar proteção e retenção, restaurar uma cópia íntegra e comparar registros. Recusar cópia corrompida sem perder o banco ativo. Confirmar que a restauração não modifica PDFs.
 
+**Implementação** — Em Configurações, a aba Backups permite escolher pasta, ativar a senha da sessão e criar, verificar ou restaurar cópias criptografadas. A política aprovada prevê execução diária com o aplicativo aberto e retenção dos 30 últimos automáticos. O banco ativo exige volume protegido.
+
+**Verificação local** — Em Linux com Python 3.14, Ruff, formatação, Mypy, verificação das dependências e 102 testes passaram sem omissões. A primeira execução completa foi interrompida pelo ambiente e a repetição terminou com sucesso. Dados sintéticos cobriram restauração do histórico e das pendências, recuperação da versão anterior, preservação de PDFs, senha incorreta, alteração de bytes, falha de substituição, esquema incompatível e rotação no 31º dia. A simulação de retenção usou derivação de chave simulada nos dias adicionais. Os testes de criptografia e interface usaram a derivação real. Conferidas visualmente as abas de Configurações e exercitada a reabertura após recuperação.
+
+**Homologação pendente** — Confirmar no Windows a proteção do volume, permissões, custódia das senhas, disponibilidade da pasta de backup e recuperação no ambiente do hospital. A rotação de backups não autoriza descarte do histórico (D5).
+
 ## 11. Distribuição e homologação
 
 - Empacotar dependências aprovadas, preparar instalador autossuficiente e atualizar o README com instalação, uso e recuperação.
 - **Aceite** — Instalar em Windows limpo sem ferramentas de desenvolvimento. Executar fluxo sintético completo, incluindo OCR, Firebird de homologação, unidade mapeada, revisão, relatório e restauração. Verificar ausência de serviços externos, dados reais e segredos no pacote. Confirmar as garantias de publicação sem sobrescrita e recuperação após desconexão na rede de homologação.
+
+**Implementação** — Instalador por usuário para Windows x64, com Python incorporado, bibliotecas da aplicação, OCR em português, cliente Firebird 5.0.4 candidato, desinstalador e manifesto SHA-256. O fluxo manual do GitHub Actions prepara o artefato e testa a instalação em um executor Windows sem acessar a rede hospitalar. O [roteiro de homologação](HOMOLOGACAO.md) cobre o aceite.
+
+**Verificação local** — No Linux com Python 3.14, Ruff, formatação, Mypy, 110 testes sem omissões e `git diff --check` passaram. O pacote foi compilado com NSIS e extraído novamente, com os 839 arquivos conferidos pelo manifesto. Em ensaio local com Wine 9 a instalação silenciosa criou o atalho. O cliente Firebird carregou sem conexão, o OCR reconheceu dígitos sintéticos com português e a cópia criptografada do SQLite foi restaurada. A desinstalação preservou o arquivo de controle. A compilação final foi novamente conferida por extração após ajuste do nome intermediário e comentário para o Mypy.
+
+**Limitações e aceite pendente** — O Wine precisou de uma DLL de seu próprio ambiente e de ajuste nos fluxos de console. A autoverificação completa no Wine parou no carregamento do NumPy por falta da função `ucrtbase.dll.crealf` no emulador. A autoverificação em Linux passou com carregamento do cliente simulado. O fluxo remoto não foi executado. Validar a interface instalada em Windows limpo, permissões, licenças e assinatura, volume protegido, consultas ao servidor autorizado, lote misto, revisão, relatório, recuperação e testes de concorrência e desconexão na unidade mapeada. A aplicação não está liberada para produção.
+
+
+**Atualização 0.1.1** — Instalador recompilado com FDB e plugin de autenticação legada. O SHA-256 do executável e os 855 arquivos do manifesto foram conferidos por extração. Os dois drivers carregaram o cliente Windows no Wine sem conexão. FDB também carregou a biblioteca local com Python 3.13.8. Em Linux com Python 3.14.2 passaram Ruff, formatação, Mypy, verificação de dependências e 130 testes sem omissões. A configuração foi inspecionada visualmente nos dois modos. A execução integrada do instalador em Windows limpo continua pendente.

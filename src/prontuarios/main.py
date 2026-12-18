@@ -2,11 +2,25 @@ import sys
 from pathlib import Path
 from sqlite3 import Error
 
-from PySide6.QtCore import QLibraryInfo, QStandardPaths, QTranslator
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtCore import QLibraryInfo, QLockFile, QStandardPaths, QTranslator
+from PySide6.QtWidgets import QApplication, QMessageBox, QProgressDialog
 
+from prontuarios.infrastructure.backup import restore_backup
 from prontuarios.infrastructure.storage import open_store
+from prontuarios.presentation.backups import BackupJob
 from prontuarios.presentation.window import MainWindow
+
+
+def recover(database: Path, archive: Path, password: str) -> bool:
+    progress = QProgressDialog("Verificando e restaurando o banco local…", "", 0, 0)
+    progress.setCancelButton(None)
+    progress.setWindowTitle("Recuperação")
+    worker = BackupJob(lambda: restore_backup(database, archive, password))
+    worker.finished.connect(progress.accept)
+    worker.start()
+    progress.exec()
+    worker.wait()
+    return worker.ok
 
 
 def main() -> int:
@@ -24,10 +38,37 @@ def main() -> int:
     )
     try:
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with open_store(folder / "historico.sqlite") as store:
-            window = MainWindow(store)
-            window.show()
-            return app.exec()
+        lock = QLockFile(str(folder / "historico.lock"))
+        lock.setStaleLockTime(0)
+        if not lock.tryLock(0):
+            QMessageBox.warning(
+                None, "Prontuários", "Banco em uso ou pasta indisponível."
+            )
+            return 1
+        database = folder / "historico.sqlite"
+        while True:
+            with open_store(database) as store:
+                window = MainWindow(store)
+                window.show()
+                result = app.exec()
+            if not window.restore_request:
+                return result
+            ok = recover(database, *window.restore_request)
+            window.restore_request = None
+            window.deleteLater()
+            if ok:
+                QMessageBox.information(
+                    None,
+                    "Recuperação",
+                    "Histórico restaurado. Confira os registros e os PDFs arquivados "
+                    "após a data da cópia antes de retomar os lotes.",
+                )
+            else:
+                QMessageBox.critical(
+                    None,
+                    "Recuperação",
+                    "Falha ao restaurar. Confira a senha, a cópia e o espaço local.",
+                )
     except (OSError, Error, ValueError):
         QMessageBox.critical(
             None, "Prontuários", "Não foi possível abrir o banco local."

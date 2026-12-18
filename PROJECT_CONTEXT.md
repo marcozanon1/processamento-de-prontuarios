@@ -73,7 +73,7 @@ A conexão deverá possuir permissões somente de leitura.
 
 Utilizar consultas parametrizadas.
 
-A versão do Firebird ainda deverá ser confirmada antes da escolha definitiva do driver.
+O servidor do hospital utiliza Firebird 2.0.5, conforme informado pelo usuário. Suportar Firebird 2.0.5 e versões superiores. A interface inicia com a opção da série 2.x e permite selecionar Firebird 3 ou superior.
 
 ### Renomeação
 
@@ -202,7 +202,9 @@ Permitir exportação dos relatórios em PDF.
 
 ### Backup
 
-Implementar backup manual e automático do banco local.
+Implementar backup manual e automático do banco local. Executar o automático diariamente enquanto o aplicativo estiver aberto e manter as últimas 30 cópias automáticas. Preservar as manuais e as anteriores à restauração.
+
+Criptografar cada backup com a senha fornecida por sessão. Manter o banco e os arquivos temporários em volume protegido.
 
 Prever mecanismos seguros de restauração e verificação de integridade dos backups.
 
@@ -255,7 +257,7 @@ Tecnologias propostas, sujeitas à validação:
 - Pytesseract.
 - PyMuPDF.
 - OpenCV.
-- Firebird-driver.
+- FDB para a série 2.x e firebird-driver para as séries mais recentes.
 - ReportLab.
 - PyInstaller.
 - Inno Setup.
@@ -271,7 +273,7 @@ A aplicação manipulará dados pessoais sensíveis relacionados à saúde.
 - Não disponibilizar dados reais, credenciais ou documentos médicos a agentes de IA.
 - Não versionar bancos locais, backups, prontuários ou credenciais.
 - Armazenar credenciais do Firebird de forma segura, preferencialmente utilizando mecanismos de proteção do Windows.
-- Definir mecanismos de proteção e criptografia do banco local e dos backups.
+- Validar a proteção do volume local e a criptografia das cópias com o hospital.
 - Evitar dados pessoais desnecessários em logs técnicos.
 - Respeitar as políticas de segurança e privacidade do hospital.
 - Preservar a integridade dos documentos durante todo o processamento.
@@ -318,12 +320,11 @@ Cada etapa deverá possuir critérios de aceitação e testes compatíveis com s
 Não inventar informações relacionadas aos seguintes pontos:
 
 - Coordenadas definitivas das regiões de OCR.
-- Versão do Firebird.
+- Homologação do cliente e da conexão ao Firebird 2.0.5 no Windows, incluindo proteção do tráfego e codificação.
 - Consultas SQL existentes.
 - Estrutura e nomes das tabelas do banco hospitalar.
-- Frequência e retenção dos backups.
 - Política de retenção dos identificadores utilizados para evitar duplicidades.
-- Estratégia definitiva de criptografia do banco local.
+- Homologação do volume protegido, permissões e custódia das senhas no hospital.
 
 ## Primeira tarefa do agente
 
