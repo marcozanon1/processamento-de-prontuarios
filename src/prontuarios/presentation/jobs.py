@@ -5,7 +5,11 @@ from PySide6.QtCore import QThread, Signal
 from prontuarios.application.batch import BatchProcessor, Review
 from prontuarios.application.documents import PdfReading
 from prontuarios.domain.ocr import Extraction, Template
-from prontuarios.infrastructure.firebird import FirebirdSource
+from prontuarios.infrastructure.firebird import (
+    ConnectionIssue,
+    FirebirdSource,
+    FirebirdUnavailable,
+)
 from prontuarios.infrastructure.ocr import OcrError, extract
 from prontuarios.infrastructure.pdf import PdfError, discover_pdfs, read_pdf
 from prontuarios.infrastructure.storage import open_store
@@ -18,8 +22,40 @@ FIELD_NAMES = {
 }
 
 
+CONNECTION_ERRORS = {
+    ConnectionIssue.AUTHENTICATION: (
+        "Falha de autenticação. Confira o usuário e a senha."
+    ),
+    ConnectionIssue.SERVER: (
+        "Endereço inválido ou desconhecido. Confira o servidor e a porta."
+    ),
+    ConnectionIssue.NETWORK: (
+        "Falha de comunicação. Confira a rede, a porta e o serviço Firebird."
+    ),
+    ConnectionIssue.TIMEOUT: "Tempo de conexão esgotado. Confira a rede e o servidor.",
+    ConnectionIssue.DATABASE: (
+        "Não foi possível abrir o banco. Confira o nome do banco e sua disponibilidade."
+    ),
+    ConnectionIssue.PERMISSION: (
+        "Acesso negado. Peça à TI para conferir as permissões de leitura."
+    ),
+    ConnectionIssue.CHARSET: (
+        "Codificação inválida ou indisponível. Confira o campo Codificação."
+    ),
+    ConnectionIssue.CLIENT: (
+        "Falha ao carregar o cliente Firebird. Confira a instalação do programa."
+    ),
+    ConnectionIssue.PROTOCOL: (
+        "Conexão rejeitada. Confira a versão do servidor e do cliente Firebird."
+    ),
+    ConnectionIssue.UNKNOWN: (
+        "Falha de conexão sem causa identificada. Confira os dados ou contate a TI."
+    ),
+}
+
+
 class ConnectionTest(QThread):
-    result = Signal(bool)
+    result = Signal(str)
 
     def __init__(self, source: FirebirdSource):
         super().__init__()
@@ -28,11 +64,13 @@ class ConnectionTest(QThread):
     def run(self) -> None:
         try:
             self.source.check_connection()
+        except FirebirdUnavailable as error:
+            self.result.emit(CONNECTION_ERRORS[error.issue])
         except Exception:
             # Native driver diagnostics may contain connection details.
-            self.result.emit(False)
+            self.result.emit(CONNECTION_ERRORS[ConnectionIssue.UNKNOWN])
         else:
-            self.result.emit(True)
+            self.result.emit("")
 
 
 class Preview(QThread):

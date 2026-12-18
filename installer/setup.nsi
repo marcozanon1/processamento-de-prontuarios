@@ -1,8 +1,10 @@
 Unicode true
 Target amd64-unicode
 !include "MUI2.nsh"
-Name "Prontuários (homologação)"
-OutFile "Prontuarios.exe"
+Name "SAME digital (homologação)"
+OutFile "SAME-digital.exe"
+!define MUI_ICON "app\same.ico"
+!define MUI_UNICON "app\same.ico"
 InstallDir "$LOCALAPPDATA\Programs\Prontuarios"
 RequestExecutionLevel user
 SetCompressor /SOLID zlib
@@ -18,15 +20,17 @@ Section
   SetOutPath "$INSTDIR\app"
   File /r "app\*"
   WriteUninstaller "$INSTDIR\Desinstalar.exe"
-  CreateShortcut "$SMPROGRAMS\Prontuários.lnk" "$INSTDIR\app\pythonw.exe" "-B -m iniciar"
-  WriteRegStr HKCU "${KEY}" "DisplayName" "Prontuários (homologação)"
+  Delete "$SMPROGRAMS\Prontuários.lnk"
+  CreateShortcut "$SMPROGRAMS\SAME digital.lnk" "$INSTDIR\app\pythonw.exe" "-B -m iniciar" "$INSTDIR\app\same.ico"
+  WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\app\same.ico"
+  WriteRegStr HKCU "${KEY}" "DisplayName" "SAME digital (homologação)"
   WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Desinstalar.exe"'
   WriteRegDWORD HKCU "${KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${KEY}" "NoRepair" 1
 SectionEnd
 
 Section "Uninstall"
-  Delete "$SMPROGRAMS\Prontuários.lnk"
+  Delete "$SMPROGRAMS\SAME digital.lnk"
   DeleteRegKey HKCU "${KEY}"
   !include "remove.nsh"
   RMDir "$INSTDIR\app"

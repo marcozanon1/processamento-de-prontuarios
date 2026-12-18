@@ -2,6 +2,8 @@
 
 ## Objetivo
 
+O nome do aplicativo é **SAME digital**. O logotipo é o arquivo original fornecido pelo usuário, incluído em `src/prontuarios/presentation/logo.png`.
+
 Desenvolver uma aplicação desktop em Python para automatizar a identificação, renomeação, movimentação e gerenciamento de prontuários médicos digitalizados, além de produzir relatórios de produtividade dos digitalizadores.
 
 ## Ambiente de execução
@@ -28,7 +30,7 @@ Desenvolver uma aplicação desktop em Python para automatizar a identificação
 
 ### Reconhecimento de documentos
 
-Utilizar Tesseract OCR para extrair informações de três layouts padronizados.
+Utilizar Tesseract OCR para extrair informações de quatro layouts padronizados.
 
 Na primeira página, extrair:
 
@@ -43,11 +45,12 @@ Os documentos podem apresentar inclinação, rotação, ruídos e baixa qualidad
 
 Identificar automaticamente o layout, permitindo correção manual.
 
-Os três layouts conhecidos são:
+Os quatro layouts conhecidos são:
 
 1. Ficha de autorização de internação.
 2. Radiologia — Centro de Diagnóstico de Imagens.
 3. Serviço de Hemodinâmica.
+4. Ambulatorial.
 
 Utilizar templates de extração independentes para cada layout, preferencialmente com coordenadas relativas às dimensões da página.
 
@@ -221,6 +224,8 @@ Organizar a aplicação nas seguintes áreas:
 
 Permitir configurar a conexão com Firebird, testar a conectividade, alterar a pasta de destino e configurar a retenção do histórico e os backups.
 
+Ao testar a conexão, mostrar a categoria da falha quando identificável e orientar o usuário sem expor credenciais ou o texto bruto do driver.
+
 ## Arquitetura
 
 Utilizar uma arquitetura monolítica modular com separação entre:
@@ -315,11 +320,15 @@ Ordem sugerida:
 
 Cada etapa deverá possuir critérios de aceitação e testes compatíveis com suas responsabilidades.
 
+## Verificação e homologação
+
+O usuário confirmou o funcionamento geral do SAME digital no Windows. A conexão ao Firebird e as consultas do hospital ainda precisam ser verificadas nessa estação. Consulte [o roteiro de homologação](docs/HOMOLOGACAO.md).
+
 ## Informações pendentes
 
 Não inventar informações relacionadas aos seguintes pontos:
 
-- Coordenadas definitivas das regiões de OCR.
+- Validação das regiões de OCR dos quatro layouts com novos documentos anonimizados.
 - Homologação do cliente e da conexão ao Firebird 2.0.5 no Windows, incluindo proteção do tráfego e codificação.
 - Consultas SQL existentes.
 - Estrutura e nomes das tabelas do banco hospitalar.

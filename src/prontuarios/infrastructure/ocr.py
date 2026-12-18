@@ -7,6 +7,7 @@ from numpy.typing import NDArray
 
 from prontuarios.domain.ocr import (
     Extraction,
+    IdentifierVariant,
     Reading,
     Region,
     Template,
@@ -23,12 +24,14 @@ class OcrError(RuntimeError):
     """Local OCR failed, without exposing document contents."""
 
 
-def _prepare(page: PageImage) -> Image:
+def _prepare(page: PageImage, *, binary: bool = True) -> Image:
     pixels = np.frombuffer(page.rgb, np.uint8).reshape(page.height, page.width, 3)
     gray = cv2.cvtColor(pixels, cv2.COLOR_RGB2GRAY)
+    if not binary:
+        return np.asarray(gray, dtype=np.uint8)
     clean = cv2.medianBlur(gray, 3)
-    _, binary = cv2.threshold(clean, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
-    return np.asarray(binary, dtype=np.uint8)
+    _, thresholded = cv2.threshold(clean, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+    return np.asarray(thresholded, dtype=np.uint8)
 
 
 def _rotate(image: Image, angle: float) -> Image:
@@ -77,21 +80,28 @@ def _read(image: Image, *, line: bool = False, label: str | None = None) -> Read
     except (OSError, subprocess.SubprocessError):
         raise OcrError("Verifique o Tesseract e o idioma português.") from None
 
-    words = []
-    scores = []
+    lines: dict[tuple[str, ...], list[tuple[str, float]]] = {}
     for row in process.stdout.decode("utf-8").splitlines():
         columns = row.split("\t", 11)
         if len(columns) == 12 and columns[0] == "5" and columns[11].strip():
-            words.append(columns[11].strip())
-            scores.append(float(columns[10]))
+            key = tuple(columns[1:5])
+            lines.setdefault(key, []).append((columns[11].strip(), float(columns[10])))
+    tokens = [token for group in lines.values() for token in group]
     if label:
         count = len(label.split())
-        if normalize_title(" ".join(words[:count])) != normalize_title(label):
+        matches = [
+            group[count:]
+            for group in lines.values()
+            if normalize_title(" ".join(word for word, _ in group[:count]))
+            == normalize_title(label)
+        ]
+        if len(matches) != 1:
             return Reading("", None)
-        words = words[count:]
-        scores = scores[count:]
-        if words and words[0] == ":":
-            words, scores = words[1:], scores[1:]
+        tokens = matches[0]
+    words = [word for word, _ in tokens]
+    scores = [score for _, score in tokens]
+    if label and words and words[0] == ":":
+        words, scores = words[1:], scores[1:]
     return Reading(" ".join(words), min(scores, default=None))
 
 
@@ -110,9 +120,118 @@ def _field(image: Image, region: Region, label: str | None = None) -> Reading:
     return _read(crop, line=True, label=label)
 
 
+def _enlarge(crop: Image) -> Image:
+    sample = cv2.resize(crop, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+    padded = cv2.copyMakeBorder(sample, 15, 15, 15, 15, cv2.BORDER_CONSTANT, value=255)
+    return np.asarray(padded, dtype=np.uint8)
+
+
+def _identifier(image: Image, region: Region) -> Reading:
+    crop = _crop(image, region)
+    h, w = crop.shape
+    if not crop.size:
+        return Reading("", None)
+    # Discard rules and fragments crossing the top or bottom of the window.
+    _, components, boxes, _ = cv2.connectedComponentsWithStats(
+        (crop < 150).astype(np.uint8)
+    )
+    edges = (boxes[:, 1] == 0) | (boxes[:, 1] + boxes[:, 3] == h)
+    edges[0] = False
+    crop = crop.copy()
+    crop[edges[components]] = 255
+    # Locate the line nearest the middle, ignoring adjacent rows at the edges.
+    rows = (crop[:, w // 3 : 2 * w // 3] < 128).sum(axis=1) > 1
+    spans = np.flatnonzero(np.diff(np.r_[0, rows, 0])).reshape(-1, 2)
+    if not len(spans):
+        return Reading("", None)
+    top, bottom = max(
+        spans, key=lambda span: span[1] - span[0] - 0.4 * abs(sum(span) - h)
+    )
+    crop = crop[max(0, top - 2) : bottom + 2]
+    # A shifted label can end inside the crop. Locate its colon or word gap.
+    ink = crop < 150
+    _, _, stats, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8))
+    dots = [
+        (x, y, b)
+        for x, y, b, d, _ in stats[1:]
+        if x < w * 0.45 and max(b, d) <= crop.shape[0] * 0.30
+    ]
+    ends = [
+        max(x + b, u + c)
+        for x, y, b in dots
+        for u, v, c in dots
+        if abs(x - u) <= 1 and v - y > crop.shape[0] * 0.25
+    ]
+    blank = ~ink.any(axis=0)
+    gaps = np.flatnonzero(np.diff(np.r_[0, blank, 0])).reshape(-1, 2)
+    left = max(
+        ends,
+        default=max((b for a, b in gaps if b - a >= 6 and b < w * 0.46), default=0),
+    )
+    # Ignore isolated marks separated from the number by a full line height.
+    right = min(
+        (
+            a
+            for a, b in gaps
+            if a > max(left, w * 0.4) and b < w and b - a > crop.shape[0]
+        ),
+        default=w,
+    )
+    crop = crop[:, left:right]
+    if not crop.size:
+        return Reading("", None)
+    original = crop.copy()
+    crop[crop > 165] = 255
+    result = _read(_enlarge(crop), line=True)
+    if result.is_identifier:
+        return result
+    retry = _read(_enlarge(original), line=True)
+    return retry if retry.is_identifier else result
+
+
+def _operator(page: PageImage, template: Template) -> Reading | None:
+    if (
+        not template.operator_label
+        or template.last_page_title != template.operator_label
+    ):
+        image = _prepare(page)
+        end = _identify(image, [template], last=True)
+        return (
+            _field(end[1], template.operator, template.operator_label) if end else None
+        )
+    image = _prepare(page, binary=False)
+    for turns in (0, 2, 1, 3):
+        area = _crop(_deskew(np.rot90(image, turns)), template.operator).copy()
+        if not area.size or not np.any(area < 150):
+            continue
+        _, components, boxes, _ = cv2.connectedComponentsWithStats(
+            (area < 150).astype(np.uint8)
+        )
+        area[
+            boxes[:, cv2.CC_STAT_AREA][np.asarray(components, dtype=np.int32)] < 12
+        ] = 255
+        for scale in (1.0, 1.5, 0.8):
+            sample = cv2.resize(area, None, fx=scale, fy=scale)
+            reading = _read(
+                np.asarray(sample, dtype=np.uint8), label=template.operator_label
+            )
+            if reading.text:
+                return reading
+    return None
+
+
+def _variant(image: Image, template: Template) -> IdentifierVariant | None:
+    variant = template.variant
+    if variant:
+        labels = _crop(image, variant.labels)
+        if labels.size and normalize_title(_read(labels).text) == "prontuario registro":
+            return variant
+    return None
+
+
 def _identify(
     image: Image, templates: Sequence[Template], *, last: bool = False
-) -> tuple[Template, Image] | None:
+) -> tuple[Template, Image, IdentifierVariant | None] | None:
     headers = {t.header for t in templates}
     header = None if last or len(headers) != 1 else headers.pop()
     for turns in (0, 2, 1, 3):
@@ -127,16 +246,21 @@ def _identify(
                 )
             )
             title = normalize_title(_read(sample).text)
-            matches = [
-                t
-                for t in templates
-                if f" {normalize_title(t.last_page_title if last else t.title)} "
-                in f" {title} "
-            ]
+            matches: list[tuple[Template, Image, IdentifierVariant | None]] = []
+            for template in templates:
+                expected = template.last_page_title if last else template.title
+                if f" {normalize_title(expected)} " in f" {title} ":
+                    matches.append((template, aligned, None))
+                elif not last and template.variant:
+                    alternate = normalize_title(template.variant.title)
+                    if f" {alternate} " in f" {title} ":
+                        variant = _variant(aligned, template)
+                        if variant:
+                            matches.append((template, aligned, variant))
             if len(matches) > 1:
                 return None
             if matches:
-                return matches[0], aligned
+                return matches[0]
     return None
 
 
@@ -148,22 +272,26 @@ def extract(
     manual_turns: int = 0,
 ) -> Extraction:
     """Manual turns are counterclockwise quarter turns of the first page."""
-    first = _prepare(pdf.first_page)
+    candidates = (manual_template,) if manual_template else templates
+    first = _prepare(
+        pdf.first_page, binary=not any(t.compact_identifiers for t in candidates)
+    )
     if manual_template is None:
         match = _identify(first, templates)
         if match is None:
             return Extraction(None, scan_date=pdf.creation_date)
-        template, aligned = match
+        template, aligned, variant = match
     else:
         template = manual_template
         aligned = _deskew(np.rot90(first, manual_turns))
+        variant = _variant(aligned, template)
 
-    last = first if pdf.last_page is pdf.first_page else _prepare(pdf.last_page)
-    end = _identify(last, [template], last=True)
+    fields = variant or template
+    read_number = _identifier if template.compact_identifiers else _field
     return Extraction(
         template,
-        _field(aligned, template.medical_record),
-        _field(aligned, template.registration),
-        _field(end[1], template.operator, template.operator_label) if end else None,
+        read_number(aligned, fields.medical_record),
+        read_number(aligned, fields.registration),
+        _operator(pdf.last_page, template),
         scan_date=pdf.creation_date,
     )

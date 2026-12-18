@@ -140,3 +140,36 @@ def test_default_templates_share_undated_operator_page() -> None:
     assert result.operator and result.operator.text == "ANA TESTE"
     assert result.scan_date is None
     assert result.review_fields == ("medical_record", "registration")
+
+
+def test_ambulatory_form_with_shifted_fields_and_operator_line() -> None:
+    from prontuarios.domain.templates import TEMPLATES as measured
+
+    def render(lines: list[tuple[str, int, int, float]]) -> PageImage:
+        canvas = np.full((1680, 1200), 255, np.uint8)
+        for text, x, y, scale in lines:
+            cv2.putText(
+                canvas, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, scale, 0, 1, cv2.LINE_AA
+            )
+        return PageImage(1200, 1680, np.repeat(canvas[:, :, None], 3, axis=2).tobytes())
+
+    first = render(
+        [
+            ("FICHA DE ATENDIMENTO AMBULATORIAL", 310, 198, 0.9),
+            ("Prontuario:", 58, 259, 0.55),
+            ("001234", 168, 259, 0.62),
+            ("Registro:", 303, 259, 0.55),
+            ("789012", 397, 259, 0.62),
+        ]
+    )
+    last = render(
+        [
+            ("DOCUMENTO DIGITALIZADO POR: ANA TESTE", 170, 300, 1.0),
+            ("SETOR: TESTE", 300, 340, 1.0),
+        ]
+    )
+    result = extract(PdfReading(Path("synthetic.pdf"), "", 2, first, last))
+    assert result.template == measured[3]
+    assert result.medical_record and result.medical_record.text == "001234"
+    assert result.registration and result.registration.text == "789012"
+    assert result.operator and result.operator.text == "ANA TESTE"

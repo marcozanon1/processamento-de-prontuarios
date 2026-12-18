@@ -3,11 +3,13 @@ from pathlib import Path
 from sqlite3 import Error
 
 from PySide6.QtCore import QLibraryInfo, QLockFile, QStandardPaths, QTranslator
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox, QProgressDialog
 
 from prontuarios.infrastructure.backup import restore_backup
 from prontuarios.infrastructure.storage import open_store
 from prontuarios.presentation.backups import BackupJob
+from prontuarios.presentation.widgets import APP_NAME, LOGO
 from prontuarios.presentation.window import MainWindow
 
 
@@ -25,7 +27,10 @@ def recover(database: Path, archive: Path, password: str) -> bool:
 
 def main() -> int:
     app = QApplication(sys.argv)
+    # Keep the original AppLocalDataLocation for existing installations.
     app.setApplicationName("Prontuarios")
+    app.setApplicationDisplayName(APP_NAME)
+    app.setWindowIcon(QIcon(str(LOGO)))
     app.setStyle("Fusion")
     translator = QTranslator(app)
     folder_qt = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
@@ -41,9 +46,7 @@ def main() -> int:
         lock = QLockFile(str(folder / "historico.lock"))
         lock.setStaleLockTime(0)
         if not lock.tryLock(0):
-            QMessageBox.warning(
-                None, "Prontuários", "Banco em uso ou pasta indisponível."
-            )
+            QMessageBox.warning(None, APP_NAME, "Banco em uso ou pasta indisponível.")
             return 1
         database = folder / "historico.sqlite"
         while True:
@@ -70,9 +73,7 @@ def main() -> int:
                     "Falha ao restaurar. Confira a senha, a cópia e o espaço local.",
                 )
     except (OSError, Error, ValueError):
-        QMessageBox.critical(
-            None, "Prontuários", "Não foi possível abrir o banco local."
-        )
+        QMessageBox.critical(None, APP_NAME, "Não foi possível abrir o banco local.")
         return 1
 
 

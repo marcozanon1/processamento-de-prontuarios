@@ -75,7 +75,9 @@ Cada template contém regiões relativas às dimensões da página alinhada. O T
 
 A lista `review_fields` indica ausência ou ambiguidade do modelo, identificadores ausentes ou não numéricos e digitalizador ausente. Lista vazia não autoriza processamento automático. A validação dos números exige que o Firebird confirme o par para o mesmo atendimento, inclusive com baixa confiança. Uma falha do executável gera `OcrError` sem expor a saída do processo.
 
-Os três modelos preliminares de `domain.templates` usam uma região de cabeçalho comum e recortes próprios para os dois identificadores. A folha final compartilhada tem uma linha centralizada. O leitor valida e remove o prefixo “DOCUMENTO DIGITALIZADO POR” antes de calcular a menor pontuação das palavras do nome. A data de digitalização vem do arquivo aberto na origem, no fuso local da estação. No Windows o leitor usa `st_birthtime`. Em Linux, quando necessário, consulta o GNU stat no mesmo descritor. Se a criação estiver indisponível, RF07 mantém a substituição registrada pela data de processamento. Uma cópia anterior à entrada pode alterar a data de criação.
+Os quatro modelos de `domain.templates` usam o mesmo recorte de cabeçalho. A variação de Radiologia exige o título do centro de diagnóstico e os rótulos de prontuário e registro na posição alternativa. A seleção manual permite verificar os rótulos diretamente. Os modelos com identificadores compactos preservam os tons de cinza, isolam a linha, separam o rótulo do número e ampliam o recorte. Quando a primeira leitura não é numérica, o leitor tenta outra vez com os tons originais do recorte.
+
+Na folha final compartilhada, o leitor remove pequenas manchas e procura uma única linha com o prefixo esperado na região do digitalizador. A identificação por linha no TSV evita incluir o setor no nome. O leitor valida e remove o prefixo “DOCUMENTO DIGITALIZADO POR” antes de calcular a menor pontuação das palavras do nome. A data de digitalização vem do arquivo aberto na origem, no fuso local da estação. No Windows o leitor usa `st_birthtime`. Em Linux, quando necessário, consulta o GNU stat no mesmo descritor. Se a criação estiver indisponível, RF07 mantém a substituição registrada pela data de processamento. Uma cópia anterior à entrada pode alterar a data de criação.
 
 ### Correção do nome por SQL local
 
@@ -97,6 +99,7 @@ O cliente nativo é uma dependência separada. Os parâmetros da conexão são r
 - Apenas `CA.tp_atendimento` define o tipo. I usa `CA.data_hora_entrada` como internação e E como atendimento. Um tipo desconhecido ou data ausente gera inconsistência.
 - Duas linhas já bastam para detectar ambiguidade. Cada consulta lê até duas. Múltiplas linhas, inclusive repetidas pela junção com FCCTAEXT, exigem revisão. Essa junção também pode excluir atendimentos sem matrícula correspondente. Confirmar sua cardinalidade na homologação.
 - Falha de conexão ou execução invalida o resultado parcial. A aplicação distingue indisponibilidade, ausência de resultado, ambiguidade, inconsistência e entrada inválida. Não registra credenciais ou resultados em logs.
+- O adaptador interpreta o código GDS primário do FDB e os códigos GDS do firebird-driver. O teste de conexão mostra uma mensagem fixa por categoria e omite o texto da exceção. Os lotes continuam tratando a falha como indisponibilidade.
 
 ## Transferência individual da etapa 5
 

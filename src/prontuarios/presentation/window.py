@@ -2,7 +2,7 @@ import sqlite3
 from pathlib import Path
 
 from PySide6.QtCore import QBuffer, QIODevice, Qt, Slot
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtGui import QCloseEvent, QIcon
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtPdfWidgets import QPdfView
 from PySide6.QtWidgets import (
@@ -41,7 +41,16 @@ from prontuarios.presentation.jobs import (
     Preview,
 )
 from prontuarios.presentation.reports import Reports
-from prontuarios.presentation.widgets import STYLE, Table, button, icon, label, panel
+from prontuarios.presentation.widgets import (
+    APP_NAME,
+    LOGO,
+    STYLE,
+    Table,
+    button,
+    icon,
+    label,
+    panel,
+)
 
 
 class MainWindow(QMainWindow):
@@ -58,7 +67,8 @@ class MainWindow(QMainWindow):
         self.moved = 0
         self.preview: Preview | None = None
         self.test_job: ConnectionTest | None = None
-        self.setWindowTitle("Prontuários")
+        self.setWindowTitle(APP_NAME)
+        self.setWindowIcon(QIcon(str(LOGO)))
         self.resize(1160, 740)
         self.setMinimumSize(960, 640)
         self.setStyleSheet(STYLE)
@@ -73,11 +83,12 @@ class MainWindow(QMainWindow):
         menu = QVBoxLayout(rail)
         menu.setContentsMargins(14, 28, 14, 22)
         menu.setSpacing(6)
-        brand = label("  Prontuários", "brand")
-        brand.setStyleSheet("color:white")
+        brand = label(APP_NAME, "brand")
+        brand.setWordWrap(False)
         heading = QHBoxLayout()
         mark = QLabel()
-        mark.setPixmap(icon("brand", "#53dcc3", 32).pixmap(32, 32))
+        mark.setPixmap(self.windowIcon().pixmap(54, 45))
+        heading.setSpacing(9)
         heading.addWidget(mark)
         heading.addWidget(brand, 1)
         menu.addLayout(heading)
@@ -538,6 +549,7 @@ class MainWindow(QMainWindow):
         column = QVBoxLayout(general)
         scroll.setWidget(general)
         tabs.addTab(scroll, "Geral")
+        self.settings_scroll = scroll
         self.backups = BackupPanel(self.store.database_path)
         self.backups.restore.connect(self._restore)
         self.backups.notice.connect(self.statusBar().showMessage)
@@ -617,6 +629,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Erro ao salvar configurações.", 4000)
 
     def test_connection(self) -> None:
+        self.settings_scroll.ensureWidgetVisible(self.connection_status)
         if not (
             self.database.text().strip()
             and self.login.text().strip()
@@ -644,15 +657,12 @@ class MainWindow(QMainWindow):
         self.source = None
         self.connection_status.setText("Teste a conexão para usá-la nesta sessão.")
 
-    @Slot(bool)
-    def _tested(self, ok: bool) -> None:
-        if self.test_job and ok:
+    @Slot(str)
+    def _tested(self, error: str) -> None:
+        if self.test_job and not error:
             self.source = self.test_job.source
-        self.connection_status.setText(
-            "Conexão de leitura confirmada."
-            if ok
-            else "Falha na conexão. Confira os dados e o cliente Firebird."
-        )
+        self.connection_status.setText(error or "Conexão de leitura confirmada.")
+        self.settings_scroll.ensureWidgetVisible(self.connection_status)
 
     @Slot()
     def _test_finished(self) -> None:

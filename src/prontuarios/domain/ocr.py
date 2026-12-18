@@ -23,6 +23,14 @@ class Region:
 
 
 @dataclass(frozen=True)
+class IdentifierVariant:
+    title: str
+    labels: Region
+    medical_record: Region
+    registration: Region
+
+
+@dataclass(frozen=True)
 class Template:
     title: str
     medical_record: Region
@@ -31,6 +39,8 @@ class Template:
     last_page_title: str
     header: Region | None = None
     operator_label: str | None = None
+    compact_identifiers: bool = False
+    variant: IdentifierVariant | None = None
 
     def __post_init__(self) -> None:
         if not normalize_title(self.title) or not normalize_title(self.last_page_title):

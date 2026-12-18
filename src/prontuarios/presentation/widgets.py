@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
@@ -11,11 +13,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+APP_NAME = "SAME digital"
+LOGO = Path(__file__).with_name("logo.png")
+
 STYLE = """
 QWidget {font: 14px "Segoe UI", "DejaVu Sans"; color: #203549;}
 QMainWindow, #body {background: #f4f7fa;}
 #rail {background: #102b3d;}
-#brand {font-size: 20px;font-weight: 700;color:white;}
+#rail QLabel#brand {font-size: 19px;font-weight: 700;color:white;}
 #rail QLabel {color: #bfd1df;}
 #rail QPushButton {text-align:left; padding:13px 16px;border:none;color:#d6e3eb;
 background:transparent;font-weight:500;}
@@ -47,7 +52,6 @@ QProgressBar::chunk {background:#0a9386;border-radius:3px;}
 
 def icon(name: str, color: str = "#d1e6ec", size: int = 22) -> QIcon:
     paths = {
-        "brand": "M9 4h6v5h5v6h-5v5H9v-5H4V9h5Z",
         "files": "M6 3h8l5 5v13H6ZM14 3v6h5M9 13h7M9 17h5",
         "pending": "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 7v6m0 3v1",
         "history": "M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2",

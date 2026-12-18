@@ -479,3 +479,29 @@ def test_backup_session_and_restore(tmp_path: Path) -> None:
         assert not new_window.backups.secret
         assert new_window.backups.settings.last_success == date.today()
         new_window.close()
+
+
+def test_connection_reports_login_failure_without_driver_details(
+    tmp_path: Path,
+) -> None:
+    import fdb  # type: ignore[import-untyped]
+
+    with (
+        open_store(tmp_path / "test.sqlite") as store,
+        patch.object(
+            fdb,
+            "connect",
+            side_effect=fdb.DatabaseError("private-details", -902, 335544472),
+        ),
+    ):
+        window = MainWindow(store)
+        window.database.setText("test")
+        window.login.setText("tester")
+        window.password.setText("synthetic-secret")
+        window.test_button.click()
+        wait_for(lambda: window.test_job is None)
+        message = window.connection_status.text()
+        assert "autenticação" in message and "private-details" not in message
+        assert window.source is None and not window.password.text()
+        assert window.test_button.isEnabled()
+        window.close()

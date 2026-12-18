@@ -9,10 +9,14 @@
 
 ## Estado atual
 
+- O usuário confirmou o funcionamento geral no Windows. A conexão e as consultas ao Firebird 2.0.5 ainda não foram testadas nessa estação. A homologação segue parcial.
+- O aplicativo se chama **SAME digital**. O PNG original está em `src/prontuarios/presentation/logo.png` e o ícone do Windows em `installer/same.ico`. Preserve o identificador interno `Prontuarios` para manter o histórico e a atualização das instalações existentes.
+- O teste de conexão classifica falhas dos dois drivers e mostra mensagens fixas sem dados da conexão. A confirmação no Windows com o servidor do hospital segue pendente.
+- O OCR inclui o layout Ambulatorial e uma variação de Radiologia. Os 34 exemplos e o gabarito em `examples/ocr/Gabarito.json` são locais. Validar com novos documentos antes da homologação. A ferramenta de calibração local fica para uma etapa posterior.
 - A exportação de RF10 passou no CI do Windows com Python 3.13 após a revisão do teste. Nessa execução, o teste de backup excedeu o tempo de espera. O novo limite de 30 segundos por operação passou em Linux e aguarda confirmação no Windows.
-- As etapas 1 a 5 e 7 a 10 estão implementadas e foram verificadas em Linux. O fluxo integrado inclui três modelos de OCR, consulta ao Firebird, processamento em lote, movimentação verificada, retomada de pendências e interface PySide6.
+- As etapas 1 a 5 e 7 a 10 estão implementadas e foram verificadas em Linux. O fluxo integrado inclui quatro modelos de OCR, consulta ao Firebird, processamento em lote, movimentação verificada, retomada de pendências e interface PySide6.
 - A persistência SQLite da etapa 6 está integrada. Permanecem pendentes a política de retenção dos identificadores de duplicidade e a proteção do banco local. A limpeza está desativada, mesmo com prazo configurado. Permita apenas a prévia de expiração.
-- A etapa 9 inclui relatórios de produtividade e exportação em PDF (RF10). A etapa 10 inclui backup e recuperação (RF11 e RF12). O instalador Windows x64 da etapa 11 foi gerado e conferido parcialmente em Linux e Wine. A homologação segue pendente. Consulte docs/HOMOLOGACAO.md.
+- A etapa 9 inclui relatórios de produtividade e exportação em PDF (RF10). A etapa 10 inclui backup e recuperação (RF11 e RF12). O instalador Windows x64 da etapa 11 foi gerado e conferido parcialmente em Linux e Wine. Consulte [o roteiro de homologação](docs/HOMOLOGACAO.md).
 - A aplicação ainda está em desenvolvimento. O servidor do hospital é Firebird 2.0.5. O instalador 0.1.1 usa FDB para 2.x a partir de 2.0.5 e firebird-driver para 3 ou superior. Preserve a seleção explícita sem repetir login com outro driver. O cliente 5.0.4 foi testado localmente com servidor 2.0.5 em Linux. Falta homologar a combinação em Windows, a proteção do tráfego, a codificação, as consultas no hospital e a unidade mapeada.
 
 ## Arquitetura e desenvolvimento

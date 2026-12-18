@@ -13,7 +13,9 @@ from prontuarios.domain.templates import TEMPLATES
 from prontuarios.infrastructure.firebird import (
     EXTERNAL_SQL,
     INTERNAL_SQL,
+    ConnectionIssue,
     FirebirdSource,
+    FirebirdUnavailable,
 )
 
 
@@ -204,3 +206,38 @@ def test_connection_only_queries_constant(
     cur.fetchone.return_value = (1,)
     source.check_connection()
     cur.execute.assert_called_once_with("SELECT 1 FROM RDB$DATABASE")
+
+
+@pytest.mark.parametrize(
+    ("code", "issue"),
+    [
+        (335544472, ConnectionIssue.AUTHENTICATION),
+        (335544721, ConnectionIssue.NETWORK),
+        (335544706, ConnectionIssue.SERVER),
+        (335544344, ConnectionIssue.DATABASE),
+        (335544352, ConnectionIssue.PERMISSION),
+        (335544509, ConnectionIssue.CHARSET),
+        (335544421, ConnectionIssue.PROTOCOL),
+        (999, ConnectionIssue.UNKNOWN),
+    ],
+)
+def test_connection_diagnostics(
+    source: FirebirdSource, code: int, issue: ConnectionIssue
+) -> None:
+    active, other = (fdb, driver) if source.legacy else (driver, fdb)
+    error = (
+        fdb.DatabaseError("secret", -902, code)
+        if source.legacy
+        else driver.DatabaseError("secret", gds_codes=(code,))
+    )
+    with (
+        patch.object(active, "connect", side_effect=error) as connect,
+        patch.object(other, "connect") as unused,
+        patch.object(driver, "tpb", return_value=b"read"),
+        pytest.raises(FirebirdUnavailable) as caught,
+    ):
+        source.check_connection()
+    assert caught.value.issue is issue
+    assert "secret" not in str(caught.value)
+    connect.assert_called_once()
+    unused.assert_not_called()

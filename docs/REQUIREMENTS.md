@@ -21,7 +21,7 @@ Síntese do [contexto do projeto](../PROJECT_CONTEXT.md). Os identificadores fac
 
 ### Layouts e revisão
 
-Há três layouts. São eles Ficha de autorização de internação, Radiologia — Centro de Diagnóstico de Imagens e Serviço de Hemodinâmica. Os três têm modelos preliminares baseados nos exemplos fornecidos.
+A primeira página tem quatro layouts com modelos preliminares de OCR. São eles Internação, Radiologia, Hemodinâmica e Ambulatorial. A posição alternativa dos campos em Radiologia pertence ao mesmo layout.
 
 Exigem revisão a identificação de layout malsucedida, a falta de prontuário ou registro, o retorno ausente ou inconsistente do Firebird, o digitalizador ausente, a colisão de nomes e os PDFs distintos com o mesmo par de identificadores. A data de criação indisponível, por si só, tem a substituição prevista em RF07.
 
@@ -49,7 +49,7 @@ externo\2025\4\PACIENTE TESTE_SEM-CPF_2025-04-09_123_456_TESTE.pdf
 
 | ID | Questão a resolver | Impacto |
 | --- | --- | --- |
-| D1 | Três layouts confirmados. As pontuações são informativas. O nome ausente requer revisão e os números dependem de confirmação conjunta no Firebird. | Validar os recortes com mais exemplos e a disponibilidade da data de criação no compartilhamento de origem. |
+| D1 | Quatro layouts de primeira página confirmados. As pontuações são informativas. O nome ausente requer revisão e os números dependem de confirmação conjunta no Firebird. | Validar os recortes com mais exemplos e a disponibilidade da data de criação no compartilhamento de origem. |
 | D2 | Servidor Firebird 2.0.5 informado pelo usuário. Selecionar FDB para 2.x a partir de 2.0.5 e firebird-driver para 3 ou superior. Consultas verificadas em bases sintéticas nas séries 2, 3, 4 e 5. Homologar proteção do tráfego, cliente, charset, tipos dos identificadores, comportamento dos zeros iniciais e cardinalidade das junções no ambiente de homologação. Múltiplas linhas seguem para revisão. | Condiciona driver e validação. Encaminhar cada PDF à pasta do tipo retornado, inclusive em lotes mistos. |
 | D3 | Normalização definida acima. A implementação preserva o original se o nome ultrapassar 255 unidades UTF-16 ou se os caminhos apontarem para o mesmo arquivo. | Sem truncamento automático. Validar limites do caminho completo e publicação exclusiva na unidade mapeada. |
 | D4 | PDFs diferentes com o mesmo par no lote exigem revisão de ambos antes de mover. Se já existir um arquivado, preservar esse arquivo e revisar o novo. | O SHA-256 impede registrar a mesma conclusão duas vezes. Conflitos de nomes preservam a origem e o destino. |

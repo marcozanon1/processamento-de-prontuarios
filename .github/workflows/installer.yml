@@ -19,8 +19,8 @@ jobs:
       - run: python installer/build.py
       - uses: actions/upload-artifact@v4
         with:
-          name: prontuarios-windows-x64
-          path: dist/Prontuarios-*
+          name: same-digital-windows-x64
+          path: dist/SAME-digital-*
           if-no-files-found: error
 
   verify:
@@ -30,12 +30,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: prontuarios-windows-x64
+          name: same-digital-windows-x64
       - name: Instalar sem Python externo, verificar e desinstalar
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $installer = Get-Item .\Prontuarios-*.exe
+          $installer = Get-Item .\SAME-digital-*.exe
           $digest = (Get-Content "$($installer.FullName).sha256").Split(' ')[0]
           if ((Get-FileHash $installer).Hash -ne $digest) { throw 'SHA-256 divergente' }
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
@@ -43,7 +43,7 @@ jobs:
           if ($process.ExitCode) { throw 'Falha ao instalar' }
           $dir = "$env:LOCALAPPDATA\Programs\Prontuarios"
           $app = "$dir\app"
-          $manifest = Get-Item .\Prontuarios-*.manifest.sha256
+          $manifest = Get-Item .\SAME-digital-*.manifest.sha256
           if ((Get-FileHash $manifest).Hash -ne (Get-FileHash "$app\manifest.sha256").Hash) {
             throw 'Manifesto divergente'
           }

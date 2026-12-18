@@ -1,4 +1,4 @@
-Prontuários para Windows x64 · Versão de homologação com dados fictícios
+SAME digital para Windows x64 · Versão de homologação com dados fictícios
 
 O pacote usa o Python incorporável (LICENSE.txt) e distribuições binárias
 listadas em windows.lock.json. Os avisos dos pacotes Python acompanham os

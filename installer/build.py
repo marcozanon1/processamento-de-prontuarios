@@ -19,7 +19,7 @@ DIST = ROOT / "dist"
 PROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
 LOCK = json.loads((HERE / "windows.lock.json").read_text())
 VERSION = PROJECT["version"]
-NAME = f"Prontuarios-{VERSION}-windows-x64"
+NAME = f"SAME-digital-{VERSION}-windows-x64"
 FORBIDDEN = {
     ".pdf",
     ".bak",
@@ -178,6 +178,9 @@ def stage(folder: Path) -> None:
         target = app / "prontuarios" / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
+    logo = Path("prontuarios/presentation/logo.png")
+    shutil.copyfile(ROOT / "src" / logo, app / logo)
+    shutil.copyfile(HERE / "same.ico", app / "same.ico")
     shutil.copyfile(HERE / "iniciar.py", app / "iniciar.py")
     for name in LOCK["native"]:
         if name.endswith(".txt"):
@@ -239,7 +242,7 @@ def build() -> None:
             check=True,
         )
         output = DIST / f"{NAME}.exe"
-        (folder / "Prontuarios.exe").replace(output)
+        (folder / "SAME-digital.exe").replace(output)
         shutil.copyfile(app / "manifest.sha256", DIST / f"{NAME}.manifest.sha256")
         output.with_suffix(".exe.sha256").write_text(
             f"{sha256(output)}  {output.name}\n"

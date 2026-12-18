@@ -1,6 +1,6 @@
-# Processamento de prontuários
+# SAME digital
 
-O **Prontuários** lê PDFs digitalizados, confere os números de prontuário e registro no sistema do hospital e organiza os documentos em pastas. Também mostra o que precisa de revisão e gera relatórios de produtividade.
+O **SAME digital** lê PDFs digitalizados, confere os números de prontuário e registro no sistema do hospital e organiza os documentos em pastas. Também mostra o que precisa de revisão e gera relatórios de produtividade.
 
 > **Versão 0.1.1 para testes. Use apenas dados fictícios.** A equipe ainda precisa validar o programa no Windows e na rede do hospital. Não use prontuários reais.
 
@@ -19,7 +19,7 @@ O **Prontuários** lê PDFs digitalizados, confere os números de prontuário e 
 ### Primeiro acesso
 
 1. Peça à equipe de informática as pastas e os dados de acesso ao banco de testes do hospital. Se precisar instalar o programa, solicite também o instalador aprovado para Windows 64 bits.
-2. Abra **Prontuários** pelo menu **Iniciar**. Se o programa ainda não estiver instalado, execute `Prontuarios-0.1.1-windows-x64.exe` e siga as instruções. Se o Windows bloquear a instalação, fale com a equipe de informática.
+2. Abra **SAME digital** pelo menu **Iniciar**. Se o programa ainda não estiver instalado, execute `SAME-digital-0.1.1-windows-x64.exe` e siga as instruções. Se o Windows bloquear a instalação, fale com a equipe de informática.
 3. Abra **Configurações → Geral**. Em **Pasta de destino**, clique em **Procurar**, escolha onde os documentos arquivados ficarão e clique em **Salvar configurações**. A pasta de origem é onde estão os PDFs que você vai selecionar para leitura. Mantenha as duas pastas separadas.
 
 Para atualizar, crie e verifique um [backup](#backup-e-restauração) e feche o programa antes de executar o novo instalador. Para desinstalar, feche o programa e use **Aplicativos instalados** do Windows. O histórico e os arquivos do usuário permanecem na estação.
@@ -38,6 +38,8 @@ Confira se a pasta de destino está acessível. Depois, prepare a conexão e ati
 1. Em **Configurações → Geral**, role até **Conexão com o Firebird**. Para o servidor 2.0.5 do hospital, mantenha **Firebird 2.x (a partir do 2.0.5)**. Se a equipe informar uma versão mais recente, a partir da 3, escolha **Firebird 3 ou superior**.
 2. Preencha **Banco**, **Usuário** e **Senha** com os dados fornecidos pela equipe de informática. Preencha **Codificação** somente se a equipe indicar um valor.
 3. Clique em **Testar conexão** e aguarde **Conexão de leitura confirmada**. É normal que o campo de senha fique vazio após o teste. Repita o teste se alterar os dados ou reabrir o programa.
+
+Se o teste falhar, leia a mensagem abaixo do botão. Em caso de falha de autenticação, confira o usuário e a senha juntos. Se houver falha de comunicação, confira a rede, a porta e o serviço Firebird. Quando a causa não puder ser identificada, procure a equipe de informática.
 
 **Ativar o backup diário**
 
@@ -167,7 +169,7 @@ A busca percorre subpastas sem seguir links simbólicos ou junções encontrados
 
 Instale localmente Tesseract com os dados de português e disponibilize o executável no PATH. Confira se `tesseract --list-langs` inclui `por`. Execute `python -m pytest tests/integration/test_tesseract.py -v` para testar o mecanismo com modelos sintéticos. Sem o executável, esses testes são pulados. A CI inclui uma execução dedicada no Ubuntu.
 
-A função `prontuarios.infrastructure.ocr.extract` recebe um `PdfReading` e usa por padrão os três modelos preliminares de `domain.templates`. Uma sequência de modelos pode ser fornecida explicitamente. Para correção manual, informe `manual_template` e, se necessário, `manual_turns` em quartos de volta anti-horários. Não há modelos hospitalares homologados. Os exemplos de coordenadas em testes são exclusivamente fictícios.
+A função `prontuarios.infrastructure.ocr.extract` recebe um `PdfReading` e usa por padrão os quatro modelos preliminares de `domain.templates`. Uma sequência de modelos pode ser fornecida explicitamente. Para correção manual, informe `manual_template` e, se necessário, `manual_turns` em quartos de volta anti-horários. Não há modelos hospitalares homologados. Os exemplos de coordenadas em testes são exclusivamente fictícios.
 
 ### Consulta ao Firebird
 
@@ -251,7 +253,7 @@ O instalador fica em `dist/` após a compilação local ou no artefato do fluxo 
 Antes da instalação, compare o SHA-256 do executável com o valor da versão obtido por um canal confiável. Execute o comando na pasta que contém o instalador.
 
 ```powershell
-Get-FileHash .\Prontuarios-0.1.1-windows-x64.exe -Algorithm SHA256
+Get-FileHash .\SAME-digital-0.1.1-windows-x64.exe -Algorithm SHA256
 ```
 
 Após instalar, execute a autoverificação no PowerShell. Ela usa arquivos sintéticos temporários e carrega as duas APIs do cliente Firebird sem consultar o servidor. Confira a mensagem de sucesso e o código de saída zero.

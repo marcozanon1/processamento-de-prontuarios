@@ -1,6 +1,6 @@
 # Plano incremental de desenvolvimento
 
-Etapas 1 e 2 implementadas. Etapa 3 implementada localmente para os três layouts. Etapa 4 validada em ambiente local com dados fictícios. Etapa 5 validada em diretórios temporários locais. Etapa 6 iniciada. Etapas 7 a 10 implementadas e verificadas em Linux. Instalador da etapa 11 gerado para Windows x64, com homologação pendente. Ainda falta homologar a interface e a integração no Windows. As decisões D1 a D8 estão em [Requisitos](REQUIREMENTS.md). Uma dependência pendente limita a aceitação da parte afetada. Testes simulados não comprovam compatibilidade com o ambiente hospitalar.
+Etapas 1 e 2 implementadas. Etapa 3 implementada localmente para os quatro layouts. Etapa 4 validada em ambiente local com dados fictícios. Etapa 5 validada em diretórios temporários locais. Etapa 6 iniciada. Etapas 7 a 10 implementadas e verificadas em Linux. Instalador da etapa 11 gerado para Windows x64, com homologação pendente. Ainda falta homologar a interface e a integração no Windows. As decisões D1 a D8 estão em [Requisitos](REQUIREMENTS.md). Uma dependência pendente limita a aceitação da parte afetada. Testes simulados não comprovam compatibilidade com o ambiente hospitalar.
 
 ## Critérios comuns a todas as etapas
 
@@ -21,6 +21,19 @@ Após cada implementação, executar Ruff para lint e conferência de formataç�
 **Verificação local** — Seis testes de leitura com arquivos sintéticos cobrem os critérios acima, incluindo PDFs vazios, inválidos e arquivo ausente. Os oito testes da etapa anterior continuam passando. Ruff, formatação e Mypy passaram em Linux com Python 3.14. Validação no Windows pendente.
 
 ## 3. OCR e layouts
+
+**Ajuste local dos quatro layouts** — O OCR inclui Ambulatorial e a posição alternativa dos campos de Radiologia. A comparação local em Linux com o gabarito original de 34 PDFs distintos usou 13 exemplos de Internação, 13 de Ambulatorial, 5 de Radiologia e 3 de Hemodinâmica. A conferência foi literal, sem consulta ao Firebird ou movimentação dos documentos.
+
+| Campo | Antes | Depois |
+| --- | ---: | ---: |
+| Layout | 15/34 | 34/34 |
+| Prontuário | 2/34 | 34/34 |
+| Registro | 2/34 | 33/34 |
+| Par de identificadores | 1/34 | 33/34 |
+| Digitalizador | 0/34 | 32/34 |
+| Todos os campos | 0/34 | 31/34 |
+
+As duas divergências de nome envolvem apenas espaços. Um registro de Ambulatorial exige conferência no original. A primeira rodada separou 24 documentos para ajuste e 10 para validação. Nesses 10, o primeiro ajuste acertou 7 pares e 6 documentos completos. A revisão seguinte usou as divergências desse grupo. Os números finais descrevem os exemplos conhecidos. Validar com novos PDFs e homologar no Windows. A ferramenta de calibração local fica para uma etapa posterior.
 
 - Preparar imagens, reconhecer layouts, extrair os três campos impressos e consultar a data de criação do arquivo. Validar D1 com modelos sintéticos representativos.
 - **Aceite** — Comparar resultados com campos conhecidos por layout, incluindo rotação, inclinação, ruído e baixa qualidade. Demonstrar seleção manual de template e revisão de layout ou identificadores incertos segundo os critérios aprovados. Registrar resultados por campo. Conferir se a data de criação prevalece sobre qualquer data impressa.
@@ -117,6 +130,10 @@ A execução seguinte no Windows com Python 3.13 passou no teste de RF10 e regis
 **Homologação pendente** — Confirmar no Windows a proteção do volume, permissões, custódia das senhas, disponibilidade da pasta de backup e recuperação no ambiente do hospital. A rotação de backups não autoriza descarte do histórico (D5).
 
 ## 11. Distribuição e homologação
+
+**Teste no Windows** — O usuário confirmou o funcionamento geral do programa. A conexão ao Firebird e a validação das consultas do hospital permanecem pendentes.
+
+**Identidade visual** — A janela e o instalador usam a marca SAME digital. O nome técnico da pasta e a chave de instalação foram mantidos para compatibilidade. Conferir a atualização e o ícone no Windows durante a homologação.
 
 - Empacotar dependências aprovadas, preparar instalador autossuficiente e atualizar o README com instalação, uso e recuperação.
 - **Aceite** — Instalar em Windows limpo sem ferramentas de desenvolvimento. Executar fluxo sintético completo, incluindo OCR, Firebird de homologação, unidade mapeada, revisão, relatório e restauração. Verificar ausência de serviços externos, dados reais e segredos no pacote. Confirmar as garantias de publicação sem sobrescrita e recuperação após desconexão na rede de homologação.

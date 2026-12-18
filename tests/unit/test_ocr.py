@@ -70,3 +70,22 @@ def test_low_confidence_does_not_discard_names_or_numeric_pair() -> None:
     assert result.review_fields == ()
     for missing in (None, Reading("  ", None)):
         assert Extraction(template, *pair, missing).review_fields == ("operator",)
+
+
+def test_radiology_variant_requires_both_labels_in_order() -> None:
+    from prontuarios.domain.templates import TEMPLATES
+    from prontuarios.infrastructure.ocr import _identify
+
+    radiology = TEMPLATES[1]
+    variant = radiology.variant
+    assert variant
+    image = np.full((1120, 800), 255, dtype=np.uint8)
+    with patch("prontuarios.infrastructure.ocr._read") as read:
+        read.side_effect = [
+            Reading(variant.title, 90),
+            Reading("Prontuário Registro", 80),
+        ]
+        match = _identify(image, TEMPLATES)
+        assert match and match[0] == radiology and match[2] == variant
+        read.side_effect = [Reading(variant.title, 90), Reading("Registro", 80)] * 8
+        assert _identify(image, TEMPLATES) is None
