@@ -9,6 +9,7 @@
 
 ## Estado atual
 
+- O teste de exportação de RF10 usa pypdfium2 e permite que o Qt use a plataforma nativa no Windows. A revisão passou em Linux e aguarda confirmação no CI do Windows.
 - As etapas 1 a 5 e 7 a 10 estão implementadas e foram verificadas em Linux. O fluxo integrado inclui três modelos de OCR, consulta ao Firebird, processamento em lote, movimentação verificada, retomada de pendências e interface PySide6.
 - A persistência SQLite da etapa 6 está integrada. Permanecem pendentes a política de retenção dos identificadores de duplicidade e a proteção do banco local. A limpeza está desativada, mesmo com prazo configurado. Permita apenas a prévia de expiração.
 - A etapa 9 inclui relatórios de produtividade e exportação em PDF (RF10). A etapa 10 inclui backup e recuperação (RF11 e RF12). O instalador Windows x64 da etapa 11 foi gerado e conferido parcialmente em Linux e Wine. A homologação segue pendente. Consulte docs/HOMOLOGACAO.md.

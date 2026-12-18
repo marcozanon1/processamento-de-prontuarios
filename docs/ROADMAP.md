@@ -99,6 +99,8 @@ Uma amostra por modelo não permite estimar a taxa de erro. A pontuação é inf
 
 **Verificação local** — Em Linux com Python 3.14, quatro conclusões sintéticas somaram dez páginas. O intervalo inclusivo selecionou três prontuários e seis páginas. Com o filtro externo, a tela e o PDF mostraram dois prontuários e cinco páginas, um com data substituta. O teste cobre correção de nome, tentativas repetidas com erro, período inválido, resultado vazio e preservação de arquivo existente. A inspeção visual incluiu a janela mínima e um PDF de três páginas com 75 digitalizadores fictícios. Ruff, formatação, Mypy, os 97 testes (sem omissões) e `git diff --check` passaram. Homologação no Windows pendente.
 
+**Revisão do teste de exportação** — Após a falha de leitura de texto no CI do Windows, os testes gráficos passaram a usar a plataforma padrão do Qt no Windows e a manter `offscreen` no Linux. O teste de RF10 lê os bytes exportados com `pypdfium2` e confere a página do relatório sintético, o texto, os filtros, os totais e a ausência do nome do paciente. Em Linux com Python 3.14.2, o Qt e o `pypdfium2` extraíram o mesmo texto e os 130 testes passaram sem omissões. O Wine não carregou o Qt por falta de `icuuc.dll`. A causa da falha original e o resultado da revisão no Windows ainda precisam de confirmação.
+
 ## 10. Backup e recuperação
 
 - Concluir D7 e implementar RF11 e as configurações restantes de RF12.

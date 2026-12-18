@@ -21,7 +21,9 @@ from prontuarios.presentation.window import MainWindow
 
 @pytest.fixture(scope="module", autouse=True)
 def app() -> QApplication:
-    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    # Use the native Windows font database when printing the report.
+    if os.name != "nt":
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
     return QApplication([])
 
 
@@ -295,7 +297,6 @@ def test_productivity_screen_and_export(tmp_path: Path) -> None:
     from dataclasses import replace
 
     from PySide6.QtCore import QDate
-    from PySide6.QtPdf import QPdfDocument
 
     from prontuarios.application.lookup import Encounter
     from prontuarios.domain.dates import ClinicalRecord, RecordType
@@ -378,10 +379,11 @@ def test_productivity_screen_and_export(tmp_path: Path) -> None:
             view.export.click()
             wait_for(lambda: view.job is None)
             assert "existente" in view.status.text() and target.read_bytes() == data
-        doc_pdf = QPdfDocument()
-        doc_pdf.load(str(target))
-        content = " ".join(doc_pdf.getAllText(0).text().split())
-        doc_pdf.close()
+        with pdfium.PdfDocument(data) as document:
+            assert len(document) == 1
+            page = document[0]
+            content = " ".join(page.get_textpage().get_text_bounded().split())
+        assert content, f"PDF sem texto extraível (Qt: {QApplication.platformName()})"
         for snippet in (
             "30/04/2025 a 01/05/2025",
             "Tipo Externo",
