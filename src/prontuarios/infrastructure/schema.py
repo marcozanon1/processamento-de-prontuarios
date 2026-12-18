@@ -1,6 +1,6 @@
 """Initial local schema. All dates are ISO 8601; event timestamps are UTC."""
 
-SCHEMA = """
+SCHEMA_V1 = """
 BEGIN IMMEDIATE;
 CREATE TABLE settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -80,3 +80,13 @@ LEFT JOIN transfers t ON t.attempt_id = a.id;
 PRAGMA user_version = 1;
 COMMIT;
 """
+
+MIGRATE_V2 = """
+BEGIN IMMEDIATE;
+ALTER TABLE operators ADD COLUMN active INTEGER NOT NULL DEFAULT 1
+    CHECK (active IN (0, 1));
+PRAGMA user_version = 2;
+COMMIT;
+"""
+
+SCHEMA = SCHEMA_V1 + MIGRATE_V2

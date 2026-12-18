@@ -406,7 +406,7 @@ def test_productivity_screen_and_export(tmp_path: Path) -> None:
         window.close()
 
 
-def test_backup_session_and_restore(tmp_path: Path) -> None:
+def test_passwordless_backup_and_restore(tmp_path: Path) -> None:
     from PySide6.QtWidgets import QMessageBox, QTabWidget
 
     from prontuarios.main import recover
@@ -437,17 +437,19 @@ def test_backup_session_and_restore(tmp_path: Path) -> None:
 
         view.folder.setText(str(tmp_path))
         view.daily.setChecked(True)
-        view.password.setText("sintética")
-        view.apply.click()
-        assert not view.job and not view.secret
-        view.confirm.setText("sintética")
+        with patch.object(QMessageBox, "information") as instructions:
+            view.help_button.click()
+            assert "Backup manual" in instructions.call_args.args[2]
+            assert "Restaurar" in instructions.call_args.args[2]
         view.apply.click()
         wait_for_backup("configuração e backup automático")
-        assert not view.password.text() and not view.confirm.text()
         assert view.settings.last_success == date.today()
         view.check_daily()
         assert view.job is None
         assert len(list(tmp_path.glob("*-automatico-*.bak"))) == 1
+        view.daily.setChecked(False)
+        view.apply.click()
+        wait_for_backup("desativar diário")
         view.manual.click()
         wait_for_backup("backup manual")
         archive = next(tmp_path.glob("*-manual-*.bak"))
@@ -463,20 +465,21 @@ def test_backup_session_and_restore(tmp_path: Path) -> None:
                 QMessageBox, "question", return_value=QMessageBox.StandardButton.No
             ):
                 view.recover.click()
+                wait_for_backup("seleção")
                 assert window.isVisible() and not window.restore_request
             with patch.object(
                 QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes
             ):
                 view.recover.click()
-        assert not window.isVisible() and not view.secret
+                wait_for_backup("seleção")
+        assert not window.isVisible()
         request = window.restore_request
         assert request is not None
     assert recover(path, *request)
     with open_store(path) as reopened:
         assert len(reopened.operators()) == 1
         new_window = MainWindow(reopened)
-        assert new_window.backups.daily.isChecked()
-        assert not new_window.backups.secret
+        assert not new_window.backups.daily.isChecked()
         assert new_window.backups.settings.last_success == date.today()
         new_window.close()
 
@@ -505,3 +508,127 @@ def test_connection_reports_login_failure_without_driver_details(
         assert window.source is None and not window.password.text()
         assert window.test_button.isEnabled()
         window.close()
+
+
+def test_saved_connection(tmp_path: Path) -> None:
+    from contextlib import ExitStack
+
+    from cryptography.fernet import Fernet
+
+    from prontuarios.infrastructure.connection_file import ConnectionFile
+
+    cipher = Fernet(Fernet.generate_key())
+
+    def protect(data: bytes, *, decrypt: bool) -> bytes:
+        return cipher.decrypt(data) if decrypt else cipher.encrypt(data)
+
+    path = tmp_path / "firebird.dpapi"
+    credentials = ConnectionFile(path)
+    with ExitStack() as stack:
+        if os.name != "nt":
+            stack.enter_context(
+                patch("prontuarios.infrastructure.connection_file._dpapi", protect)
+            )
+        store = stack.enter_context(open_store(tmp_path / "db.sqlite"))
+        check = stack.enter_context(patch.object(FirebirdSource, "check_connection"))
+        first = MainWindow(store, credentials)
+        first.server_version.setCurrentIndex(1)
+        first.database.setText("test")
+        first.login.setText("tester")
+        first.charset.setText("utf8")
+        first.password.setText("synthetic-secret")
+        first.test_button.click()
+        wait_for(lambda: first.test_job is None)
+        first.close()
+        assert b"synthetic-secret" not in path.read_bytes()
+        window = MainWindow(store, credentials)
+        assert window.source == FirebirdSource(
+            "test", "tester", "synthetic-secret", "UTF8", False
+        )
+        assert not window.password.text()
+        check.assert_called_once()
+        window.test_button.click()
+        wait_for(lambda: window.test_job is None)
+        assert check.call_count == 2
+        window.database.setText("other")
+        window.test_button.click()
+        assert window.source is None and window.test_job is None
+        check.side_effect = OSError
+        window.password.setText("invalid")
+        window.test_button.click()
+        wait_for(lambda: window.test_job is None)
+        assert credentials.load() == first.source
+        window.delete_button.click()
+        assert not path.exists() and window.source is None
+        window.close()
+
+
+def test_unavailable_credentials(tmp_path: Path) -> None:
+    from prontuarios.infrastructure.connection_file import ConnectionFile
+
+    credentials = ConnectionFile(tmp_path / "firebird.dpapi")
+    with (
+        open_store(tmp_path / "db.sqlite") as store,
+        patch.object(ConnectionFile, "load", side_effect=OSError("secret")),
+        patch.object(ConnectionFile, "save", side_effect=OSError("secret")),
+        patch.object(FirebirdSource, "check_connection"),
+    ):
+        window = MainWindow(store, credentials)
+        assert "ler" in window.connection_status.text()
+        assert window.source is None
+        window.database.setText("test")
+        window.login.setText("tester")
+        window.password.setText("synthetic-secret")
+        window.test_button.click()
+        wait_for(lambda: window.test_job is None)
+        assert window.source is not None
+        assert "Não foi possível salvar" in window.connection_status.text()
+        assert "secret" not in window.connection_status.text()
+        assert not credentials.path.exists()
+        window.close()
+
+
+def test_daily_on_startup(tmp_path: Path) -> None:
+    from prontuarios.infrastructure.backup_schedule import configure_backups
+
+    path = tmp_path / "historico.sqlite"
+    with open_store(path) as store:
+        configure_backups(path, tmp_path, True)
+        window = MainWindow(store)
+        wait_for(lambda: window.backups.job is None)
+        assert window.backups.settings.last_success == date.today()
+        window.close()
+        second = MainWindow(store)
+        assert second.backups.job is None
+        assert len(list(tmp_path.glob("*-automatico-*.bak"))) == 1
+        second.close()
+
+
+def test_delete_selected_operator(tmp_path: Path) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    path = tmp_path / "history.sqlite"
+    with open_store(path) as store:
+        first = store.add_operator("TESTE")
+        store.add_operator("TESTE")
+        window = MainWindow(store)
+        window.group.button(4).click()
+        assert not window.remove_operator.isEnabled()
+        window.operators.selectRow(1)
+        assert window.remove_operator.isEnabled()
+        with patch.object(
+            QMessageBox, "question", return_value=QMessageBox.StandardButton.No
+        ):
+            window.remove_operator.click()
+        assert len(store.operators()) == 2
+        with patch.object(
+            QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes
+        ):
+            window.remove_operator.click()
+        assert window.operators.rowCount() == 1
+        assert not window.remove_operator.isEnabled()
+        assert window.operator_choice.count() == 2
+        assert window.operator_choice.itemData(1) == first
+        window.close()
+    with open_store(path) as store:
+        assert [row["id"] for row in store.operators()] == [first]

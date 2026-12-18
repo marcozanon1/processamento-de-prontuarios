@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QFileDialog,
     QHBoxLayout,
+    QInputDialog,
     QLineEdit,
     QMessageBox,
     QVBoxLayout,
@@ -15,7 +16,11 @@ from PySide6.QtWidgets import (
 )
 
 from prontuarios.application.backups import BackupSettings
-from prontuarios.infrastructure.backup import create_backup, verify_backup
+from prontuarios.infrastructure.backup import (
+    create_backup,
+    needs_password,
+    verify_backup,
+)
 from prontuarios.infrastructure.backup_schedule import (
     backup_settings,
     configure_backups,
@@ -32,7 +37,7 @@ class BackupJob(QThread):
 
     def run(self) -> None:
         try:
-            self.action()
+            self.result = self.action()
             self.ok = True
         except (OSError, sqlite3.Error, ValueError, RuntimeError):
             return
@@ -46,7 +51,6 @@ class BackupPanel(QWidget):
         super().__init__()
         self.database = database
         self.job: BackupJob | None = None
-        self.secret = ""
         self.settings = BackupSettings()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.check_daily)
@@ -56,8 +60,8 @@ class BackupPanel(QWidget):
         layout.addWidget(label("Backup do histórico local", "subheading"))
         layout.addWidget(
             label(
-                "Use um volume protegido para o banco. Os backups são criptografados "
-                "e não incluem PDFs. Guarde a senha para conseguir restaurá-los."
+                "As cópias são criptografadas e não incluem PDFs. Guarde a chave "
+                "de recuperação separadamente. Consulte as instruções."
             )
         )
         row = QHBoxLayout()
@@ -74,23 +78,17 @@ class BackupPanel(QWidget):
         layout.addWidget(self.daily)
         self.last = label("")
         layout.addWidget(self.last)
-        self.password = QLineEdit()
-        self.confirm = QLineEdit()
-        for edit, hint in (
-            (self.password, "Senha da sessão"),
-            (self.confirm, "Confirmar senha"),
-        ):
-            edit.setEchoMode(QLineEdit.EchoMode.Password)
-            edit.setPlaceholderText(hint)
         row = QHBoxLayout()
-        row.addWidget(self.password)
-        row.addWidget(self.confirm)
-        self.apply = button("Salvar e ativar senha", True)
+        self.apply = button("Salvar configurações", True)
         self.apply.clicked.connect(self.configure)
         row.addWidget(self.apply)
+        self.help_button = button("Instruções de backup")
+        self.help_button.clicked.connect(self.instructions)
+        row.addWidget(self.help_button)
+        row.addStretch()
         layout.addLayout(row)
         row = QHBoxLayout()
-        self.manual = button("Criar backup")
+        self.manual = button("Backup manual")
         self.verify = button("Verificar cópia")
         self.recover = button("Restaurar")
         for widget in (self.manual, self.verify, self.recover):
@@ -102,8 +100,32 @@ class BackupPanel(QWidget):
         self.status = label("")
         layout.addWidget(self.status)
         layout.addStretch()
-        self.status.setText("Informe a senha nesta sessão para iniciar os backups.")
         self.reload()
+        self.timer.start(60000)
+        self.check_daily()
+
+    def instructions(self) -> None:
+        QMessageBox.information(
+            self,
+            "Como usar os backups",
+            "1. Escolha uma pasta protegida, de preferência em outro disco. "
+            "Marque Backup diário se desejar e clique em Salvar configurações. "
+            "Com o programa aberto, ele cria uma cópia por dia e mantém as "
+            "30 automáticas mais recentes por pasta.\n\n"
+            "2. Clique em Backup manual para criar uma cópia extra a qualquer "
+            "momento, mesmo com o diário desligado. As manuais são preservadas.\n\n"
+            "3. Após a primeira cópia, peça à informática que guarde uma cópia "
+            "de same-backup.key em local seguro, separado dos backups. No Windows, "
+            "o arquivo fica em %LOCALAPPDATA%\\Prontuarios. Em outra estação, "
+            "com o programa fechado, coloque a chave original nessa pasta sem "
+            "sobrescrever outra chave. Sem ela, a recuperação é impossível.\n\n"
+            "4. Use Verificar cópia e escolha o arquivo .bak. Cópias antigas "
+            "podem exigir a senha original.\n\n"
+            "5. Aguarde o fim das operações. Clique em Restaurar, escolha a cópia "
+            "verificada e confirme. O programa salva o histórico atual junto ao "
+            "banco antes da troca. Os PDFs ficam fora do backup e não são alterados. "
+            "Confira os documentos posteriores à cópia antes de retomar os lotes.",
+        )
 
     def reload(self) -> None:
         try:
@@ -126,24 +148,23 @@ class BackupPanel(QWidget):
             self.folder.setText(path)
 
     def configure(self) -> None:
-        password = self.password.text()
-        if not password.strip() or password != self.confirm.text():
-            self.status.setText("Informe e confirme a mesma senha de backup.")
-            return
         folder = Path(self.folder.text().strip())
         enabled = self.daily.isChecked()
-        self.timer.stop()
-        self.secret = ""
-        self.password.clear()
-        self.confirm.clear()
         self._start(
             lambda: configure_backups(self.database, folder, enabled),
-            "Configuração salva. Senha ativa nesta sessão.",
-            password,
+            "Configuração salva.",
+            self.configured,
         )
 
+    def configured(self, result: object) -> None:
+        self.reload()
+        self.check_daily()
+
     def _start(
-        self, action: Callable[[], object], message: str, password: str = ""
+        self,
+        action: Callable[[], object],
+        message: str,
+        on_success: Callable[[object], None] | None = None,
     ) -> None:
         if self.job:
             return
@@ -151,85 +172,93 @@ class BackupPanel(QWidget):
         self.setEnabled(False)
         self.job = BackupJob(action)
         self.success = message
-        self.new_password = password
+        self.on_success = on_success
         self.job.finished.connect(self._finished)
         self.job.start()
 
     def _finished(self) -> None:
         assert self.job
-        ok = self.job.ok
-        self.job.deleteLater()
+        job = self.job
+        job.deleteLater()
         self.job = None
         self.setEnabled(True)
-        configured = bool(self.new_password)
-        if ok and configured:
-            self.secret = self.new_password
-            self.timer.start(60000)
-        self.new_password = ""
+        callback = self.on_success
+        self.on_success = None
         self.status.setText(
             self.success
-            if ok
-            else "Falha. Confira a pasta, o espaço, a senha e a cópia."
+            if job.ok
+            else "Falha. Confira a pasta, o espaço, a cópia e a chave ou senha antiga."
         )
         self.notice.emit(self.status.text())
-        self.reload()
-        if ok and configured:
-            self.check_daily()
+        if job.ok and callback:
+            callback(job.result)
 
     def check_daily(self) -> None:
         today = date.today()
-        if not self.job and self.secret and self.settings.due(today):
+        if not self.job and self.settings.due(today):
             self._start(
-                lambda: run_daily(self.database, self.secret, today),
+                lambda: run_daily(self.database, today),
                 "Backup diário criado e verificado.",
+                lambda _: self.reload(),
             )
-
-    def ready(self) -> bool:
-        if not self.secret or self.password.text() or self.confirm.text():
-            self.status.setText("Salve a senha da sessão antes de continuar.")
-            return False
-        return True
 
     def create_manual(self) -> None:
         folder = self.settings.folder
-        if not self.ready():
-            return
         if not folder or Path(self.folder.text()) != folder:
             self.status.setText("Salve a pasta de backups antes de criar uma cópia.")
             return
         self._start(
-            lambda: create_backup(self.database, folder, self.secret),
+            lambda: create_backup(self.database, folder),
             "Backup manual criado e verificado.",
         )
 
-    def select(self) -> Path | None:
-        if not self.ready():
-            return None
+    def select(self, action: Callable[[Path, str], None]) -> None:
         filename, _ = QFileDialog.getOpenFileName(
             self,
             "Selecionar backup",
             str(self.settings.folder or ""),
             "Backups (*.bak)",
         )
-        return Path(filename) if filename else None
+        if not filename:
+            return
+        archive = Path(filename)
+
+        def selected(legacy: object) -> None:
+            password = ""
+            if legacy:
+                password, ok = QInputDialog.getText(
+                    self,
+                    "Backup antigo",
+                    "Senha original da cópia",
+                    QLineEdit.EchoMode.Password,
+                )
+                if not ok or not password:
+                    return
+            action(archive, password)
+
+        self._start(lambda: needs_password(archive), "", selected)
 
     def inspect(self) -> None:
-        if archive := self.select():
-            self._start(
-                lambda: verify_backup(archive, self.database.parent, self.secret),
-                "Cópia íntegra e compatível.",
-            )
+        self.select(self._verify)
+
+    def _verify(self, archive: Path, password: str) -> None:
+        self._start(
+            lambda: verify_backup(archive, self.database.parent, password),
+            "Cópia íntegra e compatível.",
+        )
 
     def request_restore(self) -> None:
-        if archive := self.select():
-            answer = QMessageBox.question(
-                self,
-                "Restaurar histórico",
-                "O histórico será restaurado. Registros posteriores "
-                "ficarão apenas no backup anterior, salvo junto ao banco com a senha "
-                "desta sessão. Nenhum PDF será alterado. Continuar?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if answer == QMessageBox.StandardButton.Yes:
-                self.restore.emit(archive, self.secret)
+        self.select(self._confirm_restore)
+
+    def _confirm_restore(self, archive: Path, password: str) -> None:
+        answer = QMessageBox.question(
+            self,
+            "Restaurar histórico",
+            "O histórico será restaurado. Registros posteriores ficarão apenas "
+            "no backup anterior, salvo junto ao banco. Nenhum PDF será alterado. "
+            "Continuar?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.restore.emit(archive, password)

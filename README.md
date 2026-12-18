@@ -19,33 +19,30 @@ O **SAME digital** lê PDFs digitalizados, confere os números de prontuário e 
 ### Primeiro acesso
 
 1. Peça à equipe de informática as pastas e os dados de acesso ao banco de testes do hospital. Se precisar instalar o programa, solicite também o instalador aprovado para Windows 64 bits.
-2. Abra **SAME digital** pelo menu **Iniciar**. Se o programa ainda não estiver instalado, execute `SAME-digital-0.1.1-windows-x64.exe` e siga as instruções. Se o Windows bloquear a instalação, fale com a equipe de informática.
+2. Abra **SAME digital** pelo menu **Iniciar**. Se o programa ainda não estiver instalado, execute `SAME-digital-0.1.1-windows-x64.exe` e escolha a pasta de instalação. Aceite a sugestão ou use **Procurar** para selecionar uma pasta exclusiva do aplicativo com permissão de escrita. Se o Windows bloquear a instalação, fale com a equipe de informática.
 3. Abra **Configurações → Geral**. Em **Pasta de destino**, clique em **Procurar**, escolha onde os documentos arquivados ficarão e clique em **Salvar configurações**. A pasta de origem é onde estão os PDFs que você vai selecionar para leitura. Mantenha as duas pastas separadas.
 
 Para atualizar, crie e verifique um [backup](#backup-e-restauração) e feche o programa antes de executar o novo instalador. Para desinstalar, feche o programa e use **Aplicativos instalados** do Windows. O histórico e os arquivos do usuário permanecem na estação.
 
 ### Ao abrir o programa
 
-Confira se a pasta de destino está acessível. Depois, prepare a conexão e ative o backup. Uma sessão começa quando você abre o programa e termina quando o fecha.
-
-| Senha | Para que serve | Onde informar |
-| --- | --- | --- |
-| Senha do Firebird | Consultar o banco de dados do hospital e conferir o atendimento | **Configurações → Geral** |
-| Senha de backup | Proteger, verificar e restaurar as cópias do histórico | **Configurações → Backups** |
+Confira se a pasta de destino está acessível. Na primeira utilização, configure a conexão e os backups.
 
 **Conectar ao banco do hospital**
 
 1. Em **Configurações → Geral**, role até **Conexão com o Firebird**. Para o servidor 2.0.5 do hospital, mantenha **Firebird 2.x (a partir do 2.0.5)**. Se a equipe informar uma versão mais recente, a partir da 3, escolha **Firebird 3 ou superior**.
 2. Preencha **Banco**, **Usuário** e **Senha** com os dados fornecidos pela equipe de informática. Preencha **Codificação** somente se a equipe indicar um valor.
-3. Clique em **Testar conexão** e aguarde **Conexão de leitura confirmada**. É normal que o campo de senha fique vazio após o teste. Repita o teste se alterar os dados ou reabrir o programa.
+3. Clique em **Testar conexão** e aguarde **Conexão de leitura confirmada**. É normal que o campo de senha fique vazio após o teste. No Windows, o programa salva a conexão após o teste bem-sucedido. Na próxima abertura com a mesma conta do Windows, você pode processar os documentos sem digitar a senha ou repetir o teste.
+
+Para trocar a conexão, informe os novos dados e a senha e clique em **Testar conexão**. Se o teste falhar, a conexão salva anteriormente permanece disponível na próxima abertura. Para removê-la, clique em **Apagar conexão salva**. Quem usa a mesma conta do Windows pode usar a conexão salva.
 
 Se o teste falhar, leia a mensagem abaixo do botão. Em caso de falha de autenticação, confira o usuário e a senha juntos. Se houver falha de comunicação, confira a rede, a porta e o serviço Firebird. Quando a causa não puder ser identificada, procure a equipe de informática.
 
 **Ativar o backup diário**
 
-Em **Configurações → Backups**, escolha a pasta protegida indicada pela equipe, mantenha **Backup diário** marcado, digite a senha de backup nos dois campos e clique em **Salvar e ativar senha**. Confira a data do último backup automático.
+Em **Configurações → Backups**, escolha a pasta protegida indicada pela equipe, mantenha **Backup diário** marcado e clique em **Salvar configurações**. Confira a data do último automático. Para criar uma cópia avulsa, use **Backup manual**. O botão **Instruções de backup** explica como guardar a chave, verificar uma cópia e restaurar o histórico.
 
-Você pode usar a mesma senha de backup a cada sessão. Mantenha-a separada da senha do Firebird e guarde-a conforme a orientação do hospital. O programa não salva a senha. Se mudar de senha, as cópias antigas continuarão exigindo a senha usada na criação. **Sem a senha original, não é possível restaurar a cópia.**
+**Guarde a chave de recuperação.** Após a primeira cópia, peça à informática que copie `%LOCALAPPDATA%\Prontuarios\same-backup.key` para um local protegido, separado dos backups e da estação. Quem tiver a chave e a cópia poderá ler o histórico. Sem a chave original, as novas cópias não poderão ser recuperadas. Para cópias antigas protegidas por senha, guarde a senha original.
 
 ### Processar um lote
 
@@ -72,6 +69,10 @@ Para parar, clique em **Interromper** e aguarde a conclusão do item atual. Conf
 4. Confira o **Digitalizador**, a pessoa que digitalizou o documento. Se faltar um nome, abra **Digitalizadores**, digite o nome e clique em **Cadastrar**. Volte à pendência e selecione o nome correto. Quando disponível, **Salvar digitalizador** corrige apenas o nome associado ao registro e preserva o texto lido originalmente.
 5. Quando tiver certeza dos dados, clique em **Revalidar e mover** e confira o destino. O programa verifica o arquivo original e consulta o atendimento novamente antes de arquivar.
 
+### Excluir um digitalizador
+
+Em **Digitalizadores**, selecione o nome na lista e clique em **Excluir digitalizador**. Confira o nome e confirme. A exclusão vale apenas para a linha selecionada. O nome sai do cadastro e das opções de novas correções. O histórico e os relatórios preservam os vínculos anteriores.
+
 ### Problemas comuns
 
 | O que aconteceu | Como proceder |
@@ -95,18 +96,18 @@ Para parar, clique em **Interromper** e aguarde a conclusão do item atual. Conf
 
 **O backup guarda o histórico local, os cadastros, as pendências e as configurações do banco. Os PDFs ficam fora da cópia.** Combine com a equipe de informática como proteger a pasta dos documentos.
 
-- **Backup diário** funciona enquanto o programa está aberto e a senha está ativa. Se ainda não houver cópia automática do dia na pasta escolhida, o programa inicia uma ao ativar a senha. Ele mantém as 30 cópias automáticas mais recentes registradas nessa estação para essa pasta.
-- **Criar backup** gera uma cópia manual adicional. As cópias manuais e as anteriores à restauração ficam fora do limite de 30.
-- **Verificar cópia** permite selecionar um arquivo `.bak` e conferir se ele pode ser lido com a senha ativa. O histórico permanece intacto. Se a verificação falhar, confira a senha, o acesso à pasta e o espaço disponível.
+- **Backup diário** funciona enquanto o programa está aberto. Se ainda não houver cópia automática do dia na pasta escolhida, o programa inicia uma ao abrir ou salvar a configuração. Ele mantém as 30 cópias automáticas mais recentes registradas nessa estação para essa pasta.
+- **Backup manual** gera uma cópia adicional mesmo com o diário desativado. As cópias manuais e as anteriores à restauração ficam fora do limite de 30.
+- **Verificar cópia** permite selecionar um arquivo `.bak` e conferir se ele pode ser lido. Só cópias antigas pedem senha. O histórico permanece intacto. Se a verificação falhar, confira a chave ou a senha antiga, o acesso à pasta e o espaço disponível.
 
 **Para restaurar com o apoio da equipe de informática**
 
 A restauração faz o histórico voltar à data da cópia. Os PDFs permanecem onde estão. Documentos arquivados depois dessa data podem deixar de aparecer no histórico e no controle de duplicidade.
 
-1. Aguarde o fim das operações. Em **Configurações → Backups**, ative a senha usada para criar a cópia. Se for uma senha antiga, desmarque **Backup diário** antes de ativá-la.
+1. Aguarde o fim das operações. Abra **Configurações → Backups**.
 2. Clique em **Verificar cópia** e selecione o arquivo. Só prossiga se a verificação for bem-sucedida.
-3. Clique em **Restaurar**, escolha o mesmo arquivo e confirme. Antes da troca, o programa guarda uma cópia do histórico atual com a senha da sessão.
-4. Após a reabertura, confira o histórico, as pendências, a pasta de destino e os PDFs arquivados desde a data da cópia. Resolva as diferenças antes de processar novos lotes. Teste a conexão e reative o backup diário com a senha habitual.
+3. Clique em **Restaurar**, escolha o mesmo arquivo e confirme. Antes da troca, o programa guarda uma cópia do histórico atual com a chave local.
+4. Após a reabertura, confira o histórico, as pendências, a pasta de destino e os PDFs arquivados desde a data da cópia. Resolva as diferenças antes de processar novos lotes. Confira a conexão e o agendamento diário.
 
 ---
 
@@ -180,7 +181,7 @@ Em **Configurações → Geral → Conexão com o Firebird**, escolha a versão 
 | Hospital, 2.0.5, e demais 2.x a partir dessa versão | Firebird 2.x (a partir do 2.0.5), padrão inicial | FDB 2.0.4 |
 | 3, 4 e 5 | Firebird 3 ou superior | firebird-driver 2.1.2 |
 
-Informe o banco no formato `servidor:alias` ou `servidor/porta:alias`. A codificação é opcional. Se o administrador indicar uma, informe o nome Firebird, como `WIN1252` ou `UTF8`. Confira acentos na homologação. Editar a conexão exige novo teste. Os parâmetros ficam na memória da sessão e o aplicativo não repete o login com outro driver.
+Informe o banco no formato `servidor:alias` ou `servidor/porta:alias`. A codificação é opcional. Se o administrador indicar uma, informe o nome Firebird, como `WIN1252` ou `UTF8`. Confira acentos na homologação. Editar a conexão exige novo teste. Fora do Windows, os parâmetros ficam na memória da sessão. O aplicativo não repete o login com outro driver.
 
 Use somente uma conta de leitura e uma base de homologação com dados fictícios. **O Firebird 2.x usa autenticação legada sem criptografia nativa do tráfego.** Restrinja o acesso a uma conexão protegida e aprovada pela equipe de infraestrutura. Consulte a [referência de autenticação do Firebird](https://firebirdsql.org/docs/html/en/refdocs/fbconf/firebird-configuration-reference.html). Os testes automatizados simulam a conexão.
 
@@ -240,15 +241,15 @@ A limpeza está desativada. Configurar um prazo em dias permite consultar `expir
 
 ### Recuperação e retenção
 
-O arquivo `historico.sqlite` contém o histórico. O catálogo `historico.backups.sqlite` controla o agendamento e a rotação por pasta. O temporizador verifica o dia local a cada minuto enquanto a senha está ativa. Use uma pasta protegida em outro disco para os backups.
+O arquivo `historico.sqlite` contém o histórico. O catálogo `historico.backups.sqlite` controla o agendamento e a rotação por pasta. O temporizador verifica o dia local a cada minuto enquanto o programa está aberto. Use uma pasta protegida em outro disco para os backups.
 
-Antes da restauração, encerre as operações e feche outros programas que acessem o banco. O aplicativo valida a cópia em área separada, cria e verifica `prontuarios-anterior-*.bak` junto ao banco com a senha da sessão e só então substitui o histórico. Uma falha de validação impede a troca. O catálogo permanece separado.
+Antes da restauração, encerre as operações e feche outros programas que acessem o banco. O aplicativo valida a cópia em área separada, cria e verifica `prontuarios-anterior-*.bak` junto ao banco com a chave local e só então substitui o histórico. Uma falha de validação impede a troca. O catálogo permanece separado.
 
-Se o banco estiver ilegível e impedir a abertura, preserve o SQLite, seus arquivos auxiliares e o catálogo em local protegido, com o aplicativo fechado. Em uma instalação com banco novo, selecione a pasta, ative a senha original e siga o procedimento de [restauração](#backup-e-restauração). Confira as movimentações posteriores à cópia antes de liberar novos lotes.
+Se o banco estiver ilegível e impedir a abertura, preserve o SQLite, seus arquivos auxiliares e o catálogo em local protegido, com o aplicativo fechado. Em uma instalação com banco novo, reponha a chave original ao lado do banco antes de abrir o aplicativo, sem sobrescrever outra chave. Depois, siga o procedimento de [restauração](#backup-e-restauração). Confira as movimentações posteriores à cópia antes de liberar novos lotes.
 
 ### Distribuição e verificação no Windows
 
-O instalador fica em `dist/` após a compilação local ou no artefato do fluxo de distribuição. O [roteiro de homologação](docs/HOMOLOGACAO.md) detalha a compilação com NSIS, o fluxo manual **Instalador de homologação** no GitHub Actions e os ensaios de rede. O pacote instala o programa por usuário em `%LOCALAPPDATA%\Programs\Prontuarios`. A versão de teste não tem assinatura digital.
+O instalador fica em `dist/` após a compilação local ou no artefato do fluxo de distribuição. O [roteiro de homologação](docs/HOMOLOGACAO.md) detalha a compilação com NSIS, o fluxo manual **Instalador de homologação** no GitHub Actions e os ensaios de rede. A instalação é por usuário e sugere a última pasta registrada ou, no primeiro uso, `%LOCALAPPDATA%\Programs\Prontuarios`. A versão de teste não tem assinatura digital.
 
 Antes da instalação, compare o SHA-256 do executável com o valor da versão obtido por um canal confiável. Execute o comando na pasta que contém o instalador.
 
@@ -259,7 +260,9 @@ Get-FileHash .\SAME-digital-0.1.1-windows-x64.exe -Algorithm SHA256
 Após instalar, execute a autoverificação no PowerShell. Ela usa arquivos sintéticos temporários e carrega as duas APIs do cliente Firebird sem consultar o servidor. Confira a mensagem de sucesso e o código de saída zero.
 
 ```powershell
-& "$env:LOCALAPPDATA\Programs\Prontuarios\app\python.exe" -B -m iniciar --verificar
+$chave = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Prontuarios'
+$pasta = Get-ItemPropertyValue -Path $chave -Name InstallLocation
+& "$pasta\app\python.exe" -B -m iniciar --verificar
 $LASTEXITCODE
 ```
 

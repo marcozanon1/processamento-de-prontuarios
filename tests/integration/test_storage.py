@@ -262,3 +262,23 @@ def test_unrelated_sqlite_database_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(ValueError), open_store(db):
         pytest.fail("Unexpected database accepted")
     assert db.read_bytes() == original
+
+
+def test_deleted_operator_preserves_history_and_report(
+    pdf: PdfReading, tmp_path: Path
+) -> None:
+    from prontuarios.application.reports import ReportFilter
+
+    path = tmp_path / "history.sqlite"
+    with open_store(path) as store:
+        operator = store.add_operator("MARCO TESTE")
+        attempt = store.save_attempt(store.start_batch(), pdf, DAY, OCR, ENCOUNTER)
+        store.correct_operator([attempt], operator)
+        assert store.transfer(attempt, pdf, ENCOUNTER, tmp_path) is TransferStatus.MOVED
+        report = store.productivity(ReportFilter())
+        store.delete_operator(operator)
+    with open_store(path) as store:
+        assert not store.operators()
+        assert store.history()[0]["operator_name"] == "MARCO TESTE"
+        assert store.history()[0]["ocr_operator"] == "MARC0"
+        assert store.productivity(ReportFilter()) == report

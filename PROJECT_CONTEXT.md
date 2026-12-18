@@ -150,7 +150,7 @@ Persistir as pendências para que possam ser retomadas após o encerramento do a
 
 ### Digitalizadores
 
-- Permitir cadastrar digitalizadores manualmente pela interface.
+- Permitir cadastrar digitalizadores e excluir o nome selecionado após confirmação, preservando os vínculos anteriores.
 - Preservar o nome como lido pelo OCR independentemente da confiança. Corrigir nomes incorretos por SQL local.
 - Encaminhar nomes ausentes para revisão manual.
 - Utilizar a data de processamento quando a data de digitalização não puder ser identificada.
@@ -207,7 +207,7 @@ Permitir exportação dos relatórios em PDF.
 
 Implementar backup manual e automático do banco local. Executar o automático diariamente enquanto o aplicativo estiver aberto e manter as últimas 30 cópias automáticas. Preservar as manuais e as anteriores à restauração.
 
-Criptografar cada backup com a senha fornecida por sessão. Manter o banco e os arquivos temporários em volume protegido.
+Criptografar os backups sem exigir senha, usando uma chave gerada localmente. Oferecer um botão com instruções para criação, verificação e recuperação. Preservar a leitura de cópias antigas com a senha original. Manter o banco e os arquivos temporários em volume protegido.
 
 Prever mecanismos seguros de restauração e verificação de integridade dos backups.
 
@@ -223,6 +223,8 @@ Organizar a aplicação nas seguintes áreas:
 - Configurações.
 
 Permitir configurar a conexão com Firebird, testar a conectividade, alterar a pasta de destino e configurar a retenção do histórico e os backups.
+
+Salvar as credenciais do Firebird após teste bem-sucedido e reutilizá-las nas próximas sessões da mesma conta do Windows.
 
 Ao testar a conexão, mostrar a categoria da falha quando identificável e orientar o usuário sem expor credenciais ou o texto bruto do driver.
 
@@ -333,7 +335,7 @@ Não inventar informações relacionadas aos seguintes pontos:
 - Consultas SQL existentes.
 - Estrutura e nomes das tabelas do banco hospitalar.
 - Política de retenção dos identificadores utilizados para evitar duplicidades.
-- Homologação do volume protegido, permissões e custódia das senhas no hospital.
+- Homologação do volume protegido, permissões e custódia da chave de backup no hospital.
 
 ## Primeira tarefa do agente
 

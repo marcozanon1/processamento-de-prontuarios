@@ -16,7 +16,10 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 CACHE = ROOT / "build" / "win"
 DIST = ROOT / "dist"
-PROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+CONFIG = tomllib.loads((ROOT / "pyproject.toml").read_text())
+PROJECT = CONFIG["project"]
+PUBLISHER = CONFIG["tool"]["prontuarios"]["publisher"]
+AUTHOR = PROJECT["authors"][0]["name"]
 LOCK = json.loads((HERE / "windows.lock.json").read_text())
 VERSION = PROJECT["version"]
 NAME = f"SAME-digital-{VERSION}-windows-x64"
@@ -237,7 +240,13 @@ def build() -> None:
                 script.write(f'{command} "$INSTDIR\\{rel}"\n')
         shutil.copyfile(HERE / "setup.nsi", folder / "setup.nsi")
         subprocess.run(
-            [os.environ.get("MAKENSIS", "makensis"), "setup.nsi"],
+            [
+                os.environ.get("MAKENSIS", "makensis"),
+                f"-DVERSION={VERSION}",
+                f"-DPUBLISHER={PUBLISHER}",
+                f"-DAUTHOR={AUTHOR}",
+                "setup.nsi",
+            ],
             cwd=folder,
             check=True,
         )

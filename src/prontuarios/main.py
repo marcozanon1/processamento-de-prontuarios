@@ -7,6 +7,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox, QProgressDialog
 
 from prontuarios.infrastructure.backup import restore_backup
+from prontuarios.infrastructure.connection_file import ConnectionFile
 from prontuarios.infrastructure.storage import open_store
 from prontuarios.presentation.backups import BackupJob
 from prontuarios.presentation.widgets import APP_NAME, LOGO
@@ -51,7 +52,12 @@ def main() -> int:
         database = folder / "historico.sqlite"
         while True:
             with open_store(database) as store:
-                window = MainWindow(store)
+                credentials = (
+                    ConnectionFile(folder / "firebird.dpapi")
+                    if sys.platform == "win32"
+                    else None
+                )
+                window = MainWindow(store, credentials)
                 window.show()
                 result = app.exec()
             if not window.restore_request:
@@ -70,7 +76,7 @@ def main() -> int:
                 QMessageBox.critical(
                     None,
                     "Recuperação",
-                    "Falha ao restaurar. Confira a senha, a cópia e o espaço local.",
+                    "Falha ao restaurar. Confira a chave, a cópia e o espaço local.",
                 )
     except (OSError, Error, ValueError):
         QMessageBox.critical(None, APP_NAME, "Não foi possível abrir o banco local.")

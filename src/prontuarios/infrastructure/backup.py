@@ -1,6 +1,7 @@
 """Consistent SQLite snapshots and offline recovery. Never open document paths."""
 
 import hashlib
+import hmac
 import os
 import sqlite3
 from contextlib import closing
@@ -14,9 +15,11 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 
-from prontuarios.infrastructure.schema import SCHEMA
+from prontuarios.infrastructure.schema import SCHEMA, SCHEMA_V1
 
-MAGIC = b"PRONTUARIOS-1\n"
+LEGACY = b"PRONTUARIOS-1\n"
+MAGIC = b"PRONTUARIOS-2\n"
+KEY_FILE = "same-backup.key"
 OBJECTS = """SELECT type, name, sql FROM sqlite_schema
              WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"""
 
@@ -28,11 +31,13 @@ def _validate(path: Path) -> None:
             sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)
         ) as db,
     ):
-        reference.executescript(SCHEMA)
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version not in (1, 2):
+            raise ValueError("Versão de backup incompatível")
+        reference.executescript(SCHEMA_V1 if version == 1 else SCHEMA)
         db.execute("PRAGMA trusted_schema=OFF")
         if (
-            db.execute("PRAGMA user_version").fetchone() != (1,)
-            or db.execute(OBJECTS).fetchall() != reference.execute(OBJECTS).fetchall()
+            db.execute(OBJECTS).fetchall() != reference.execute(OBJECTS).fetchall()
             or db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]
             or db.execute("PRAGMA foreign_key_check").fetchone()
             or db.execute("SELECT id FROM settings").fetchall() != [(1,)]
@@ -53,10 +58,32 @@ def _key(password: str, salt: bytes) -> bytes:
     ).derive(password.encode("utf-8"))
 
 
-def _pack(snapshot: Path, archive: Path, password: str) -> None:
+def _local_key(folder: Path, *, create: bool = False) -> bytes:
+    path = folder / KEY_FILE
+    if create and not path.exists():
+        with open(
+            path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)
+        ) as output:
+            output.write(os.urandom(32))
+            output.flush()
+            os.fsync(output.fileno())
+    with path.open("rb") as source:
+        key = source.read(33)
+    if len(key) != 32:
+        raise ValueError("Chave de backup inválida")
+    return key
+
+
+def needs_password(archive: Path) -> bool:
+    with archive.open("rb") as source:
+        return source.read(len(LEGACY)) == LEGACY
+
+
+def _pack(snapshot: Path, archive: Path, master: bytes) -> None:
     salt, nonce = os.urandom(16), os.urandom(12)
     header = MAGIC + salt + nonce
-    cipher = Cipher(algorithms.AES256(_key(password, salt)), modes.GCM(nonce))
+    key = hmac.digest(master, salt, "sha256")
+    cipher = Cipher(algorithms.AES256(key), modes.GCM(nonce))
     encryptor = cipher.encryptor()
     encryptor.authenticate_additional_data(header)
     with (
@@ -74,12 +101,18 @@ def _pack(snapshot: Path, archive: Path, password: str) -> None:
         os.fsync(output.fileno())
 
 
-def _unpack(archive: Path, target: Path, password: str) -> None:
+def _unpack(archive: Path, target: Path, local_folder: Path, password: str) -> None:
     with archive.open("rb") as source:
         header = source.read(len(MAGIC) + 28)
-        if len(header) != len(MAGIC) + 28 or not header.startswith(MAGIC):
+        if len(header) != len(MAGIC) + 28:
             raise ValueError("Formato de backup desconhecido")
-        key = _key(password, header[-28:-12])
+        salt = header[-28:-12]
+        if header.startswith(LEGACY):
+            key = _key(password, salt)
+        elif header.startswith(MAGIC):
+            key = hmac.digest(_local_key(local_folder), salt, "sha256")
+        else:
+            raise ValueError("Formato de backup desconhecido")
         remaining = source.seek(0, os.SEEK_END) - len(header) - 16
         if remaining <= 0:
             raise ValueError("Backup incompleto")
@@ -101,22 +134,22 @@ def _unpack(archive: Path, target: Path, password: str) -> None:
             try:
                 output.write(decryptor.finalize())
             except InvalidTag:
-                raise ValueError("Senha incorreta ou backup alterado") from None
+                raise ValueError("Chave inválida ou backup alterado") from None
             output.flush()
             os.fsync(output.fileno())
     # Never pass unauthenticated plaintext to SQLite.
     _validate(target)
 
 
-def verify_backup(archive: Path, local_folder: Path, password: str) -> None:
+def verify_backup(archive: Path, local_folder: Path, password: str = "") -> None:
     with TemporaryDirectory(dir=local_folder) as folder:
-        _unpack(archive, Path(folder) / "check.sqlite", password)
+        _unpack(archive, Path(folder) / "check.sqlite", local_folder, password)
 
 
 def create_backup(
     database: Path,
     folder: Path,
-    password: str,
+    *,
     kind: Literal["manual", "automatico", "anterior"] = "manual",
 ) -> Path:
     if not folder.is_absolute() or not folder.is_dir():
@@ -134,19 +167,19 @@ def create_backup(
         ):
             source.backup(dest)
         _validate(snapshot)
-        _pack(snapshot, archive, password)
+        _pack(snapshot, archive, _local_key(database.parent, create=True))
         check = Path(work) / "check.sqlite"
-        _unpack(archive, check, password)
+        _unpack(archive, check, database.parent, "")
         if _digest(snapshot) != _digest(check):
             raise ValueError("Cópia divergente")
     return archive
 
 
-def restore_backup(database: Path, archive: Path, password: str) -> Path | None:
+def restore_backup(database: Path, archive: Path, password: str = "") -> Path | None:
     """Requires exclusive application ownership and all connections closed."""
     with TemporaryDirectory(dir=database.parent) as work:
         candidate = Path(work) / "restore.sqlite"
-        _unpack(archive, candidate, password)
+        _unpack(archive, candidate, database.parent, password)
         if database.is_symlink() or any(
             Path(str(database) + suffix).exists()
             for suffix in ("-journal", "-wal", "-shm")
@@ -154,6 +187,6 @@ def restore_backup(database: Path, archive: Path, password: str) -> Path | None:
             raise ValueError("Verifique o banco local antes de restaurar")
         previous = None
         if database.exists():
-            previous = create_backup(database, database.parent, password, "anterior")
+            previous = create_backup(database, database.parent, kind="anterior")
         os.replace(candidate, database)
         return previous

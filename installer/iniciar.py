@@ -46,7 +46,6 @@ def check() -> None:
         folder = Path(work)
         database = folder / "test.sqlite"
         pdf = folder / "test.pdf"
-        password = os.urandom(32).hex()
         with open_store(database) as store:
             window = MainWindow(store)
             window.show()
@@ -56,9 +55,9 @@ def check() -> None:
             if not isinstance(read_pdf(pdf), PdfReading):
                 raise RuntimeError("PDF")
             store.add_operator("TESTE")
-            archive = create_backup(database, folder, password)
+            archive = create_backup(database, folder)
             store.add_operator("TESTE 2")
-        restore_backup(database, archive, password)
+        restore_backup(database, archive)
         with open_store(database) as store:
             if len(store.operators()) != 1:
                 raise RuntimeError("SQLite")

@@ -1,45 +1,29 @@
-# Instruções do projeto
+# SAME digital
 
-## Antes de alterar o projeto
+## Proteção de dados
 
-- Consulte [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) para entender os requisitos e as regras de negócio. A seção “Primeira tarefa do agente” descreve o planejamento inicial, já aprovado.
-- Confira o escopo e os critérios de aceite em [docs/ROADMAP.md](docs/ROADMAP.md), as decisões em [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) e os limites dos módulos em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Consulte o [README.md](README.md) para preparar o ambiente e executar a aplicação.
-- Trabalhe incrementalmente na etapa solicitada. Não antecipe funcionalidades nem invente regras de negócio. Preserve alterações existentes na área de trabalho.
-- Ao concluir uma etapa ou receber uma decisão do usuário, atualize a documentação afetada e o estado abaixo. Diferencie implementação, verificação local e homologação.
+- Desenvolvimento só com dados fictícios ou anonimizados. Testes automatizados com dados sintéticos, diretórios temporários e Firebird simulado. CI sem rede hospitalar.
+- Nunca envie prontuários, dados pessoais ou credenciais a IA ou serviços externos. Omita dados pessoais, caminhos identificáveis e segredos dos logs. Exclua do Git `examples/`, PDFs, consultas locais, bancos, backups, credenciais, `build/` e `dist/`.
+- Proteja banco, catálogo, temporários e chave de backup em volume protegido. Valide no Windows. Salve credenciais Firebird só após teste bem-sucedido, via DPAPI por usuário, fora do SQLite. Erros de conexão com mensagens fixas sem dados da conexão.
+- Histórico só admite prévia de expiração, mesmo com prazo configurado. Nunca remova PDFs ao descartar histórico.
+- Preserve bytes e destino sem sobrescrita. Antes de remover a origem, verifique SHA-256, registre confirmação local e reconfira a origem. Após interrupção duvidosa, preserve as cópias para revisão.
+- Compare o lote antes de mover. PDFs distintos com mesmo par ficam na origem para revisão. Preserve o já arquivado e revise o novo. Nunca exclua ou substitua duplicados automaticamente.
 
-## Estado atual
+## Implementação
 
-- O usuário confirmou o funcionamento geral no Windows. A conexão e as consultas ao Firebird 2.0.5 ainda não foram testadas nessa estação. A homologação segue parcial.
-- O aplicativo se chama **SAME digital**. O PNG original está em `src/prontuarios/presentation/logo.png` e o ícone do Windows em `installer/same.ico`. Preserve o identificador interno `Prontuarios` para manter o histórico e a atualização das instalações existentes.
-- O teste de conexão classifica falhas dos dois drivers e mostra mensagens fixas sem dados da conexão. A confirmação no Windows com o servidor do hospital segue pendente.
-- O OCR inclui o layout Ambulatorial e uma variação de Radiologia. Os 34 exemplos e o gabarito em `examples/ocr/Gabarito.json` são locais. Validar com novos documentos antes da homologação. A ferramenta de calibração local fica para uma etapa posterior.
-- A exportação de RF10 passou no CI do Windows com Python 3.13 após a revisão do teste. Nessa execução, o teste de backup excedeu o tempo de espera. O novo limite de 30 segundos por operação passou em Linux e aguarda confirmação no Windows.
-- As etapas 1 a 5 e 7 a 10 estão implementadas e foram verificadas em Linux. O fluxo integrado inclui quatro modelos de OCR, consulta ao Firebird, processamento em lote, movimentação verificada, retomada de pendências e interface PySide6.
-- A persistência SQLite da etapa 6 está integrada. Permanecem pendentes a política de retenção dos identificadores de duplicidade e a proteção do banco local. A limpeza está desativada, mesmo com prazo configurado. Permita apenas a prévia de expiração.
-- A etapa 9 inclui relatórios de produtividade e exportação em PDF (RF10). A etapa 10 inclui backup e recuperação (RF11 e RF12). O instalador Windows x64 da etapa 11 foi gerado e conferido parcialmente em Linux e Wine. Consulte [o roteiro de homologação](docs/HOMOLOGACAO.md).
-- A aplicação ainda está em desenvolvimento. O servidor do hospital é Firebird 2.0.5. O instalador 0.1.1 usa FDB para 2.x a partir de 2.0.5 e firebird-driver para 3 ou superior. Preserve a seleção explícita sem repetir login com outro driver. O cliente 5.0.4 foi testado localmente com servidor 2.0.5 em Linux. Falta homologar a combinação em Windows, a proteção do tráfego, a codificação, as consultas no hospital e a unidade mapeada.
+- Limite-se à etapa solicitada e preserve alterações existentes. Para aceite, consulte `docs/ROADMAP.md`. Para decisões de negócio, `docs/REQUIREMENTS.md`. Ao concluir etapas ou receber decisões, atualize a documentação afetada distinguindo implementação, verificação local e homologação.
+- Monólito modular em `src/prontuarios/`. Regras em `domain`, casos de uso em `application`, ambos sem Qt ou drivers. Adaptadores em `infrastructure`, interface em `presentation`, composição em `main.py`. Tipos explícitos, identificadores em inglês, interface pt-BR. Preserve o ID interno `Prontuarios`.
+- OCR, consultas e transferências fora da thread gráfica. SQLite por thread, transações curtas sem operações de rede.
+- Dependências em `pyproject.toml`. Avalie compatibilidade, manutenção e licença. Atualize hashes em `installer/windows.lock.json` e módulos em `installer/modules.txt`.
 
-## Arquitetura e desenvolvimento
+## Regras por tarefa
 
-- Mantenha o monólito modular em `src/prontuarios/`. Concentre regras em `domain`, casos de uso em `application`, adaptadores em `infrastructure` e interface em `presentation`. Componha a aplicação em `main.py`.
-- Mantenha o núcleo independente do Qt e dos drivers. Use tipos explícitos e identificadores em inglês. Escreva a interface em português brasileiro.
-- Execute OCR, consultas e transferências fora da thread da interface. Use uma conexão SQLite por thread e transações curtas, sem mantê-las abertas durante operações de rede.
-- Centralize dependências em `pyproject.toml`. Verifique compatibilidade, manutenção e licença antes de adicionar pacotes. Mantenha os hashes de distribuição em installer/windows.lock.json e a lista de módulos em installer/modules.txt atualizados. Não versione build/ ou dist/.
+- Firebird somente leitura, parâmetros prontuário e registro. Selecione FDB para 2.x desde 2.0.5 ou firebird-driver para 3+, sem repetir login com outro driver. Aceite OCR de baixa confiança se o par confirmar o mesmo atendimento. Só o Firebird define tipo e data clínica por documento, inclusive em lotes mistos. Use internação ou atendimento no nome e caminho.
+- Ao corrigir modelo ou identificadores, confira o hash e revalide o par no Firebird. Preserve o nome lido do digitalizador, revise ausências e corrija o vínculo no SQLite. Ao excluir, desative cadastros vinculados e remova os demais.
+- Produtividade conta cada documento concluído uma vez pela criação da origem. Se indisponível, registre a substituição pela data de processamento.
+- Backups novos criptografados com chave local sem senha. Senha só para antigos. Preserve manual e instruções na interface. Diário opcional com aplicativo aberto. Retenha os 30 últimos automáticos por pasta, todos os manuais e cópias pré-restauração. Restaure com conexões fechadas após verificar integridade e copiar o banco atual, sem alterar PDFs.
 
-## Regras que devem ser preservadas
+## Validação obrigatória
 
-- Somente o Firebird determina o tipo e a data clínica. Consulte por prontuário e registro com parâmetros e acesso somente leitura. Aceite baixa confiança do OCR se o banco confirmar o par para o mesmo atendimento. Processe lotes mistos conforme o tipo de cada documento.
-- Use a data de internação ou atendimento no nome e no caminho. Para produtividade, use a criação do arquivo de origem. Quando indisponível, registre a substituição pela data de processamento.
-- Preserve o nome original do digitalizador. Corrija o vínculo no SQLite e encaminhe nomes ausentes para revisão. Ao corrigir modelo ou identificadores, confira o hash e revalide o par no Firebird.
-- Compare os documentos antes de mover. Se PDFs diferentes tiverem o mesmo par no lote, mantenha ambos na origem para revisão. Se um já estiver arquivado, preserve-o e revise o novo. Não exclua nem substitua duplicados automaticamente.
-- Preserve os bytes originais. Nunca sobrescreva o destino. Verifique SHA-256, registre a confirmação local e confira a origem antes de removê-la. Em caso de dúvida após interrupção, preserve as cópias e encaminhe para conferência.
-- Nos relatórios, conte cada documento concluído uma única vez. Exclua tentativas incompletas, erros e repetições da contagem. O descarte de histórico nunca deve remover PDFs.
-
-## Privacidade e testes
-
-- Use exclusivamente dados fictícios ou anonimizados no desenvolvimento. Nos testes automatizados, use dados sintéticos, diretórios temporários e Firebird simulado. Nunca conecte a CI à rede hospitalar.
-- Não envie prontuários, dados pessoais ou credenciais a agentes de IA ou serviços externos. Não inclua dados pessoais, caminhos identificáveis ou segredos nos logs.
-- Mantenha `examples/`, PDFs, consultas locais fornecidas, bancos, backups e credenciais fora do Git. Não grave senhas do Firebird no SQLite. O SQLite não possui criptografia própria. Manter banco, catálogo e temporários em volume protegido e validar a proteção no Windows.
-- Criptografar cada backup com senha por sessão. Nunca salvar a senha. Executar o automático diariamente com o aplicativo aberto após ativação da senha. Manter os últimos 30 automáticos da pasta e preservar manuais e cópias anteriores à restauração. Restaurar com conexões fechadas, após verificação de integridade e cópia do banco atual. Não alterar PDFs.
-- Após cada implementação, com o ambiente virtual ativo, execute `python -m pre_commit run --all-files` para verificar Ruff, formatação, Mypy e Pytest. Confira também `git diff --check`.
-- Para testes de OCR, confirme que `tesseract --list-langs` inclui `por`. Registre testes ignorados, falhas e limitações do ambiente. Valide mudanças da interface com os testes gráficos e confira visualmente as telas alteradas.
+- Após cada implementação, com ambiente virtual ativo, execute `python -m pre_commit run --all-files` e `git diff --check`. Registre falhas, testes ignorados e limitações.
+- Interface alterada exige testes gráficos e inspeção visual. Para OCR, confirme `por` em `tesseract --list-langs` e valide com novos documentos antes da homologação. Para Windows, siga `docs/HOMOLOGACAO.md`.

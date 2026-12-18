@@ -1,36 +1,42 @@
-# Homologação do instalador Windows x64
+# Homologação do SAME digital no Windows x64
 
-Use uma estação descartável ou autorizada, uma base de homologação e arquivos totalmente fictícios. Não use dados de pacientes, credenciais de produção ou pastas de produção. Execute os ensaios de desconexão em compartilhamento isolado, com autorização da equipe de infraestrutura. Não desconecte uma rede em uso.
+**Uso operacional depende de aprovação hospitalar.** Use estação descartável ou autorizada, base de homologação e dados fictícios. Nunca use credenciais ou pastas de produção. Simule desconexões apenas em compartilhamento isolado com autorização da infraestrutura. Não interrompa redes em uso.
 
-Registre a versão e o SHA-256 do instalador, a edição e a compilação do Windows, as versões do cliente e do servidor Firebird, o resultado de cada ensaio e a data da aprovação. Não registre senhas, caminhos identificáveis ou imagens de documentos. Marque como pendente todo ensaio sem evidência. A aprovação de uso operacional depende do hospital.
+Registre versão e SHA-256 do instalador, edição e compilação do Windows, versões do servidor, cliente e driver Firebird, resultados e data de aprovação. Sem evidência, marque pendente. Omita senhas, caminhos identificáveis e imagens de documentos. Consulte o [estado dos ensaios](ROADMAP.md).
 
-## Preparar e verificar o pacote
+## Pacote e instalação
 
-**Teste inicial no Windows** — O usuário relatou funcionamento geral sem falhas. A versão instalada e os ensaios individuais não foram especificados. A conexão ao Firebird ainda não foi testada.
+- [ ] Confira o SHA-256 por canal confiável, manifesto, origem dos binários, ausência de dados e segredos, assinatura e redistribuição. O pacote de desenvolvimento não tem assinatura digital. Revise avisos e fontes correspondentes de Qt, PDFium e demais componentes nativos.
+- [ ] Instale offline em Windows x64 limpo sem Python, compilador, cliente Firebird, Tesseract ou ferramentas de desenvolvimento. Abra pelo menu Iniciar e confirme sucesso da autoverificação do [README](../README.md).
+- [ ] Confira o publicador **Hospital VAZ Monteiro** em Aplicativos instalados e o campo `Author` **Marco Antonio Ferreira Zanon** nos metadados do instalador.
+- [ ] Teste o destino padrão e uma pasta personalizada com espaços. Confira atalho, autoverificação, pasta sugerida na atualização e desinstalação sem perda de dados.
+- [ ] Confira marca na janela, instalador e atalho, PDFs, acentos, calendário e escalas. Na atualização, confirme remoção do atalho antigo e continuidade do histórico.
+- [ ] Verifique proteção do volume e permissões da conta padrão sobre banco, catálogo, temporários, chave, backups, relatórios, PDFs e nomes com CPF. Mapeie a unidade nessa conta.
+- [ ] Monitore instalação, abertura, OCR, relatório e recuperação. Permita apenas destinos internos de homologação. Confirme ausência de serviços externos, servidores e serviços instalados.
 
-- [ ] Conferir o logotipo do SAME digital no instalador, atalho do menu Iniciar e janela. Ao atualizar uma instalação anterior, conferir a remoção do atalho antigo e a continuidade do histórico.
+## Firebird e credenciais
 
-- [ ] Revisar o manifesto de arquivos, os avisos das dependências, a origem dos binários, a assinatura e os requisitos de redistribuição com a equipe responsável. O pacote de desenvolvimento é gerado sem assinatura digital.
-- [ ] Usar Windows x64 limpo, sem Python, compilador, cliente Firebird, Tesseract ou ferramentas de desenvolvimento. Confirmar a proteção do volume local e as permissões da conta padrão sobre o histórico, os temporários, os backups, os relatórios e as pastas de PDFs.
-- [ ] Conferir o SHA-256 fornecido por canal confiável e instalar sem acesso à internet. Abrir pelo menu Iniciar. Executar a autoverificação do README e conferir a saída de sucesso. Confirmar abertura dos PDFs, acentuação, calendário e interface em diferentes escalas.
-- [ ] Monitorar a instalação, inicialização, OCR, relatório e recuperação conforme os controles da estação. Confirmar que não houve comunicação com serviços externos nem instalação de servidores ou serviços. Permitir apenas os destinos internos de homologação necessários para os ensaios seguintes.
+- [ ] Antes de informar credenciais, valide com a infraestrutura a proteção do tráfego legado. Use conta somente leitura e opção 2.x para servidor 2.0.5 com cliente 5.0.4. Se houver servidor 3+, repita com a opção correspondente.
+- [ ] Teste autenticação e ambas as consultas de atendimento. Confira transação de leitura, charset indicado pelo administrador, acentos, tipos, zeros iniciais e cardinalidade das junções, inclusive FCCTAEXT. O teste de conexão consulta só uma constante.
+- [ ] Após teste válido, reabra na mesma conta e processe sem redigitar a senha. Outra conta não deve recuperar a conexão. Confira ausência de credenciais nos backups.
+- [ ] Altere o banco e confirme exigência de senha. Após teste malsucedido, reabra e confira a configuração anterior. Use **Apagar conexão salva** e confirme banco, usuário e senha vazios após reabrir.
 
-## Conferir o fluxo integrado
+## Fluxo integrado
 
-1. Configurar a unidade mapeada com a conta que executará o aplicativo. Usar um servidor de homologação Firebird 2.0.5 com usuário somente leitura. Selecionar Firebird 2.x na tela. Conferir a proteção da conexão legada com a infraestrutura antes de informar credenciais. Registrar as versões do driver Python e do cliente nativo. Verificar acentos em dados fictícios com a codificação fornecida pelo administrador. Em ambientes com servidor 3 ou superior, repetir com a opção correspondente. Validar conexão, transação somente leitura, charset, autenticação, zeros à esquerda e cardinalidade das junções nas duas consultas. O teste de conexão sozinho não valida os atendimentos.
-2. Preparar um lote com os quatro layouts, incluindo as duas posições dos campos de Radiologia, pares internos e externos distintos, um nome ausente, uma cópia idêntica, dois PDFs diferentes com o mesmo par e um arquivo ilegível. Registrar previamente totais, datas clínicas e de criação distintas, número de páginas e hashes de cada original.
-3. Conferir prévia e OCR, processar o lote misto, corrigir digitalizador, modelo e identificadores, e revalidar. Confirmar nome e pasta pela data clínica, preservação do nome lido, classificação pelo Firebird e revisão de ambiguidades. Conferir que erros e duplicados permanecem na origem.
-4. Comparar SHA-256 de cada destino com o original e confirmar a remoção apenas após verificação. Repetir com um destino diferente já existente e com dois publicadores concorrentes no mesmo destino de teste. Exigir preservação do primeiro arquivo publicado, sem substituição nem perda da origem em conflito.
-5. Interromper o acesso ao compartilhamento em ensaios separados durante a cópia, após publicação e antes da remoção da origem. Reabrir com a unidade indisponível e depois restabelecer o acesso. Executar a conferência. Verificar que casos incertos preservam as cópias e ficam pendentes. Só aceitar conclusão recuperada com verificação registrada, destino íntegro e origem ausente em pasta acessível.
-6. Comparar indicadores da tela e do PDF com os valores previamente registrados. Combinar período e tipo. Confirmar que reprocessamentos não contam novamente e que a data substituta aparece quando aplicável.
-7. Criar e verificar backup manual e automático. Conferir a solicitação de senha por sessão, a retenção e as permissões. Tentar senha errada e cópia alterada, mantendo o banco atual. Restaurar a cópia íntegra, conferir histórico, pendências e versão anterior. Comparar hashes dos PDFs antes e depois.
-8. Com o aplicativo fechado e um backup verificado, desinstalar e reinstalar. Confirmar que histórico, catálogo, PDFs e backups foram preservados. Testar também a recuperação em uma estação limpa com a senha original.
+1. Prepare os quatro layouts com ambas as posições de Radiologia, internos e externos, nome ausente, cópia idêntica, PDFs distintos com mesmo par e arquivo ilegível. Anote totais, páginas, hashes e datas clínicas distintas das de criação.
+2. Confira prévia, OCR com novos documentos, criação na rede e progresso. Pare e retome. Corrija digitalizador, modelo e identificadores com o PDF visível. Revalide. Confira nome lido, tipo pelo Firebird, destino pela data clínica e revisão de ambiguidades. Erros e duplicados permanecem na origem.
+3. Confira persistência de destino e retenção. Teste cadastro, cancelamento e exclusão entre homônimos. Preserve histórico e produtividade.
+4. Na unidade mapeada, teste limites de caminho, sincronização e publicação exclusiva. Compare SHA-256 antes da remoção. Repita com destino ocupado por outro arquivo e com dois publicadores concorrentes. Preserve o primeiro publicado e a origem em conflito.
+5. Interrompa o acesso em ensaios separados durante a cópia, após publicação e antes da remoção. Reabra sem rede, restabeleça e confira. Só aceite conclusão com verificação gravada, destino íntegro e origem ausente em pasta acessível. Mantenha cópias incertas pendentes.
+6. Compare tela e PDF aos totais previstos combinando período e tipo. Confira data substituta e ausência de recontagem.
+7. Confira instruções, pasta, permissões, manual com diário desligado, automático sem senha após reabertura e retenção dos 30 últimos automáticos. Verifique as cópias. Chave incorreta, senha antiga errada ou arquivo alterado devem preservar o banco atual.
+8. Restaure cópia íntegra. Compare histórico, pendências, versão anterior e hashes dos PDFs. Com aplicativo fechado e backup verificado, desinstale e reinstale. Confira histórico, catálogo, PDFs e backups. Repita a recuperação em estação limpa com cópia protegida da chave original.
 
-## Gerar uma nova versão de homologação
+## Gerar uma versão
 
-O fluxo manual **Instalador de homologação** em GitHub Actions executa as verificações do projeto, gera o instalador no Ubuntu e testa o pacote em um segundo executor Windows. O executor Windows usa o interpretador distribuído, confere o manifesto e testa a desinstalação. Um artefato disponível antes da conclusão do segundo trabalho ainda não passou nessa verificação. A CI não consulta a rede hospitalar.
+No GitHub Actions, **Instalador de homologação** verifica o projeto e compila no Ubuntu. Aguarde o segundo trabalho no Windows validar interpretador distribuído, manifesto e desinstalação. A disponibilidade do artefato não comprova sucesso. CI sem rede hospitalar.
 
-Para compilar localmente, use Ubuntu 24.04 x64, Python 3.14 no ambiente virtual, NSIS com suporte a amd64 Unicode e 7-Zip. Os comandos pressupõem os pacotes de desenvolvimento do README e o Tesseract com português para os testes.
+Para compilação local, use Ubuntu 24.04 x64, Python 3.14 em ambiente virtual, dependências de desenvolvimento do README, Tesseract com português, NSIS amd64 Unicode e 7-Zip.
 
 ```bash
 sudo apt-get install nsis 7zip
@@ -40,4 +46,4 @@ cd dist
 sha256sum --check *.exe.sha256
 ```
 
-O primeiro preparo baixa dependências públicas para `build/win`. A compilação verifica o SHA-256 de cada arquivo antes de usá-lo. As variáveis `MAKENSIS` e `SEVENZIP` permitem informar executáveis fora do PATH. A saída fica em `dist/`. Mantenha os dois diretórios fora do Git. Ao mudar dependências, reveja licenças e binários, atualize `pyproject.toml` e `installer/windows.lock.json` e repita os testes. Ao adicionar módulos da aplicação, atualize `installer/modules.txt`.
+O preparo baixa dependências públicas para `build/win` e verifica SHA-256 antes do uso. Para executáveis fora do PATH, defina `MAKENSIS` e `SEVENZIP`. Não versione `build/` ou `dist/`. Ao mudar dependências, revise licenças e binários, atualize `pyproject.toml` e `installer/windows.lock.json` e repita os testes. Inclua novos módulos em `installer/modules.txt`.

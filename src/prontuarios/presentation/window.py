@@ -1,4 +1,5 @@
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QBuffer, QIODevice, Qt, Slot
@@ -29,6 +30,7 @@ from prontuarios.application.batch import Review, Update
 from prontuarios.application.documents import PdfError
 from prontuarios.domain.ocr import Extraction
 from prontuarios.domain.templates import TEMPLATES
+from prontuarios.infrastructure.connection_file import ConnectionFile
 from prontuarios.infrastructure.firebird import FirebirdSource
 from prontuarios.infrastructure.storage import LocalStore
 from prontuarios.infrastructure.transfer import TransferStatus
@@ -54,9 +56,11 @@ from prontuarios.presentation.widgets import (
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, store: LocalStore):
+    def __init__(self, store: LocalStore, credentials: ConnectionFile | None = None):
         super().__init__()
         self.store = store
+        self.credentials = credentials
+        self.saved: FirebirdSource | None = None
         self.restore_request: tuple[Path, str] | None = None
         self.batch: BatchJob | None = None
         self.source: FirebirdSource | None = None
@@ -392,6 +396,41 @@ class MainWindow(QMainWindow):
         column.addWidget(card)
         self.operators = Table(["Nome cadastrado"])
         column.addWidget(self.operators)
+        self.remove_operator = button("Excluir digitalizador")
+        self.remove_operator.setEnabled(False)
+        self.operators.itemSelectionChanged.connect(
+            lambda: self.remove_operator.setEnabled(
+                bool(self.operators.selectedItems())
+            )
+        )
+        self.remove_operator.clicked.connect(self.delete_operator)
+        column.addWidget(self.remove_operator, 0, Qt.AlignmentFlag.AlignRight)
+
+    def delete_operator(self) -> None:
+        selection = self.operators.selectedItems()
+        if not selection:
+            return
+        if self.batch:
+            self.statusBar().showMessage("Aguarde o fim do processamento.", 5000)
+            return
+        item = selection[0]
+        operator_id = item.data(Qt.ItemDataRole.UserRole)
+        answer = QMessageBox.question(
+            self,
+            "Excluir digitalizador",
+            f"Excluir “{item.text()}” do cadastro?\n"
+            "O nome será mantido nos registros e relatórios anteriores.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.store.delete_operator(operator_id)
+            self.refresh()
+            self.statusBar().showMessage("Digitalizador excluído do cadastro.", 5000)
+        except sqlite3.Error:
+            self.statusBar().showMessage("Não foi possível excluir o cadastro.", 5000)
 
     def add_operator(self) -> None:
         if self.name.text().strip():
@@ -411,6 +450,9 @@ class MainWindow(QMainWindow):
         self.operator_choice.addItem("Manter o nome lido")
         for operator in self.store.operators():
             self.operators.append_row([operator["name"]])
+            item = self.operators.item(self.operators.rowCount() - 1, 0)
+            assert item is not None
+            item.setData(Qt.ItemDataRole.UserRole, operator["id"])
             self.operator_choice.addItem(operator["name"], operator["id"])
         self.history.setRowCount(0)
         rows = self.store.history()
@@ -451,6 +493,8 @@ class MainWindow(QMainWindow):
         self.document.close()
         self.buffer.close()
         self.buffer.setData(b"")
+        self.operator_choice.setItemText(0, "Manter o nome lido")
+        self.operator_choice.setItemData(0, None)
         self.operator_choice.setCurrentIndex(0)
         index = self.pending.currentRow()
         self.assign.setEnabled(False)
@@ -479,9 +523,11 @@ class MainWindow(QMainWindow):
             self.details.setText(
                 f"Origem: {row['source']}\nDestino: {row['destination']}"
             )
-        self.operator_choice.setCurrentIndex(
-            max(0, self.operator_choice.findData(row["operator_id"]))
-        )
+        choice = self.operator_choice.findData(row["operator_id"])
+        if choice < 0 and row["operator_id"] is not None:
+            self.operator_choice.setItemText(0, "Manter vínculo anterior")
+            self.operator_choice.setItemData(0, row["operator_id"])
+        self.operator_choice.setCurrentIndex(max(0, choice))
         if self.original is not None:
             return
         if not row["sha256"]:
@@ -554,10 +600,6 @@ class MainWindow(QMainWindow):
         self.backups.restore.connect(self._restore)
         self.backups.notice.connect(self.statusBar().showMessage)
         tabs.addTab(self.backups, "Backups")
-        if self.backups.settings.enabled:
-            self.statusBar().showMessage(
-                "Backup diário aguardando senha em Configurações → Backups."
-            )
         card, area = panel()
         area.addWidget(label("Armazenamento local", "subheading"))
         form = QFormLayout()
@@ -605,11 +647,20 @@ class MainWindow(QMainWindow):
         area.addLayout(form)
         self.test_button = button("Testar conexão")
         self.test_button.clicked.connect(self.test_connection)
-        area.addWidget(self.test_button, 0, Qt.AlignmentFlag.AlignLeft)
+        actions = QHBoxLayout()
+        actions.addWidget(self.test_button)
+        self.delete_button = button("Apagar conexão salva")
+        self.delete_button.clicked.connect(self._delete_connection)
+        self.delete_button.hide()
+        actions.addWidget(self.delete_button)
+        actions.addStretch()
+        area.addLayout(actions)
         self.connection_status = label("Teste a conexão para usá-la nesta sessão.")
         for edit in (self.database, self.charset, self.login, self.password):
-            edit.textEdited.connect(self._forget_connection)
+            edit.textChanged.connect(self._forget_connection)
         area.addWidget(self.connection_status)
+        if self.credentials:
+            self._load_connection()
         column.addWidget(card)
         column.addStretch()
 
@@ -628,15 +679,46 @@ class MainWindow(QMainWindow):
         except sqlite3.Error:
             self.statusBar().showMessage("Erro ao salvar configurações.", 4000)
 
+    def _load_connection(self) -> None:
+        if not self.credentials:
+            return
+        try:
+            self.saved = self.credentials.load()
+        except OSError:
+            self.delete_button.show()
+            self.connection_status.setText(
+                "Não foi possível ler a conexão salva. Informe os dados novamente."
+            )
+            return
+        if not self.saved:
+            self._forget_connection()
+            return
+        self.server_version.setCurrentIndex(0 if self.saved.legacy else 1)
+        self.database.setText(self.saved.database)
+        self.login.setText(self.saved.user)
+        self.charset.setText(self.saved.charset or "")
+        self.source = self.saved
+        self.delete_button.show()
+        self.password.setPlaceholderText("Senha salva")
+        self.connection_status.setText("Conexão salva carregada.")
+
+    def _delete_connection(self) -> None:
+        if not self.credentials:
+            return
+        try:
+            self.credentials.delete()
+        except OSError:
+            self.connection_status.setText("Não foi possível apagar a conexão salva.")
+            return
+        self.saved = None
+        self.delete_button.hide()
+        for edit in (self.database, self.login, self.charset, self.password):
+            edit.clear()
+        self._forget_connection()
+        self.connection_status.setText("Conexão salva apagada.")
+
     def test_connection(self) -> None:
         self.settings_scroll.ensureWidgetVisible(self.connection_status)
-        if not (
-            self.database.text().strip()
-            and self.login.text().strip()
-            and self.password.text()
-        ):
-            self.connection_status.setText("Informe banco, usuário e senha.")
-            return
         source = FirebirdSource(
             self.database.text().strip(),
             self.login.text().strip(),
@@ -644,6 +726,12 @@ class MainWindow(QMainWindow):
             charset=self.charset.text().strip().upper() or None,
             legacy=self.server_version.currentData(),
         )
+        if not source.password and self.saved:
+            if replace(source, password=self.saved.password) == self.saved:
+                source = self.saved
+        if not (source.database and source.user and source.password):
+            self.connection_status.setText("Informe banco, usuário e senha.")
+            return
         self.password.clear()
         self.connection_status.setText("Testando conexão…")
         self.source = None
@@ -655,13 +743,29 @@ class MainWindow(QMainWindow):
 
     def _forget_connection(self) -> None:
         self.source = None
-        self.connection_status.setText("Teste a conexão para usá-la nesta sessão.")
+        self.password.setPlaceholderText("")
+        self.connection_status.setText(
+            "Teste a conexão para salvá-la nesta conta do Windows."
+            if self.credentials
+            else "Teste a conexão para usá-la nesta sessão."
+        )
 
     @Slot(str)
     def _tested(self, error: str) -> None:
         if self.test_job and not error:
             self.source = self.test_job.source
-        self.connection_status.setText(error or "Conexão de leitura confirmada.")
+        message = error or "Conexão de leitura confirmada."
+        if self.source and self.credentials:
+            try:
+                self.credentials.save(self.source)
+            except OSError:
+                message += " Não foi possível salvar os dados da conexão."
+            else:
+                self.saved = self.source
+                self.delete_button.show()
+                self.password.setPlaceholderText("Senha salva")
+                message += " Dados salvos nesta conta do Windows."
+        self.connection_status.setText(message)
         self.settings_scroll.ensureWidgetVisible(self.connection_status)
 
     @Slot()
@@ -673,6 +777,7 @@ class MainWindow(QMainWindow):
 
     def _set_connection_enabled(self, enabled: bool) -> None:
         self.test_button.setEnabled(enabled)
+        self.delete_button.setEnabled(enabled)
         for edit in (
             self.server_version,
             self.database,
@@ -707,7 +812,6 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self.backups.timer.stop()
-        self.backups.secret = ""
         self.document.close()
         super().closeEvent(event)
 
@@ -752,7 +856,9 @@ class MainWindow(QMainWindow):
         if not root or not Path(root).is_absolute() or not self.source:
             self.group.button(5).click()
             self.connection_status.setText(
-                "Salve uma pasta de destino absoluta e teste a conexão nesta sessão."
+                "Salve uma pasta de destino absoluta."
+                if not root or not Path(root).is_absolute()
+                else "Teste a conexão com o Firebird."
             )
             return
         answer = QMessageBox.question(

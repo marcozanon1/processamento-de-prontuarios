@@ -52,14 +52,14 @@ def configure_backups(database: Path, folder: Path, enabled: bool) -> None:
         )
 
 
-def run_daily(database: Path, password: str, today: date) -> bool:
+def run_daily(database: Path, today: date) -> bool:
     settings = backup_settings(database)
     folder = settings.folder
     if not folder or not settings.enabled:
         return False
     created = settings.due(today)
     if created:
-        archive = create_backup(database, folder, password, "automatico")
+        archive = create_backup(database, folder, kind="automatico")
         digest = _digest(archive)
         with _catalog(database) as db, db:
             db.execute(

@@ -18,7 +18,7 @@ from prontuarios.application.reports import (
 )
 from prontuarios.domain.ocr import Extraction
 from prontuarios.infrastructure.pdf import PdfError, PdfReading
-from prontuarios.infrastructure.schema import SCHEMA
+from prontuarios.infrastructure.schema import MIGRATE_V2, SCHEMA
 from prontuarios.infrastructure.transfer import TransferStatus, move_pdf
 
 
@@ -35,12 +35,14 @@ def open_store(path: Path) -> Iterator["LocalStore"]:
         if version == 0 and not db.execute("SELECT 1 FROM sqlite_master").fetchone():
             db.executescript(SCHEMA)
         elif (
-            version != 1
+            version not in (1, 2)
             or not db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='view' AND name='history'"
             ).fetchone()
         ):
             raise ValueError("Banco local desconhecido ou versão incompatível")
+        elif version == 1:
+            db.executescript(MIGRATE_V2)
         yield LocalStore(db)
 
 
@@ -91,7 +93,21 @@ class LocalStore:
             return cursor.lastrowid
 
     def operators(self) -> list[sqlite3.Row]:
-        return self._db.execute("SELECT * FROM operators ORDER BY name, id").fetchall()
+        return self._db.execute(
+            "SELECT id, name FROM operators WHERE active=1 ORDER BY name, id"
+        ).fetchall()
+
+    def delete_operator(self, operator_id: int) -> None:
+        with self._db:
+            removed = self._db.execute(
+                """DELETE FROM operators WHERE id=? AND NOT EXISTS
+                   (SELECT 1 FROM attempts WHERE operator_id=operators.id)""",
+                (operator_id,),
+            )
+            if not removed.rowcount:
+                self._db.execute(
+                    "UPDATE operators SET active=0 WHERE id=?", (operator_id,)
+                )
 
     def operator_candidates(self, pattern: str) -> list[sqlite3.Row]:
         return self._db.execute(
