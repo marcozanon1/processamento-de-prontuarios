@@ -31,12 +31,12 @@ docs/
 
 O núcleo reúne domain e application. Testes devem poder acioná-lo com dados em memória sem importar Qt, abrir conexões ou instalar Tesseract. A interface não executa SQL nem decide a classificação. Criar módulos apenas na etapa em que forem usados.
 
-## Fluxo proposto
+## Fluxo de processamento
 
 1. Enumerar entradas, calcular SHA-256 e contar páginas. Renderizar primeira e última páginas para OCR. Aplicar correções somente às imagens de trabalho. Se houver uma página, reutilizar a imagem para as duas leituras.
 2. Selecionar o template, extrair campos e preservar o nome lido independentemente da pontuação. Separar a data de processamento da data lida e registrar a origem da data efetiva do relatório.
 3. Consultar o Firebird com o par de identificadores. Validar o retorno antes de construir o caminho com a data clínica correta. Tratar falha de conexão separadamente de consulta sem resultado.
-4. Comparar hash, par de identificadores e caminho com o lote e os registros disponíveis. Propõe-se preparar o lote antes de mover arquivos para detectar conflitos entre itens ainda na origem. Confirmar essa escolha em D4, pois adia a primeira movimentação.
+4. Comparar hash, par de identificadores e caminho com o lote e os registros disponíveis. Preparar o lote antes de mover arquivos permite detectar conflitos entre itens ainda na origem.
 5. Registrar pendência, erro ou resultado da movimentação por tentativa. Para correções, conferir se o arquivo continua igual e repetir as validações afetadas, inclusive nova consulta se os identificadores mudarem.
 6. Executar o lote sequencialmente em um trabalhador separado da interface. Comunicar progresso por sinais do Qt e consultar o pedido de parada entre documentos, inclusive na preparação. Evitar compartilhar conexões SQLite entre threads.
 
@@ -64,7 +64,7 @@ Na etapa 2, o adaptador `infrastructure.pdf` usa pypdfium2 5.15.2 para renderiza
 
 A leitura usa os mesmos bytes em memória para SHA-256 e renderização. Cada imagem contém largura, altura e bytes RGB em escala 2 (144 dpi para unidades padrão). Em PDFs de uma página, os dois campos referenciam a mesma imagem. A escala é uma escolha técnica para leitura e poderá ser reavaliada na etapa de OCR. O leitor não interpreta o conteúdo nem elimina arquivos de hash igual.
 
-PySide6 está definido para a etapa da interface. Avaliar ReportLab para exportação e PyInstaller com Inno Setup para distribuição. Antes de adotar cada dependência, verificar compatibilidade, manutenção, licença e condições de redistribuição, inclusive dos componentes nativos.
+A interface usa PySide6 com os módulos Essentials e PDF. Avaliar ReportLab para exportação e PyInstaller com Inno Setup para distribuição. Antes de adotar cada dependência, verificar compatibilidade, manutenção, licença e condições de redistribuição, inclusive dos componentes nativos.
 
 ## OCR local em desenvolvimento
 
@@ -96,7 +96,7 @@ O adaptador `infrastructure.firebird.FirebirdSource` utiliza provisoriamente `fi
 
 `application.filing.destination_path` calcula o destino sem acessar o disco. Usa a data clínica definida no domínio, inclusive para ano e mês. Nomes longos demais e campos obrigatórios vazios interrompem a operação. CPF informado sem qualquer dígito é inválido. Nenhum campo sofre truncamento.
 
-`infrastructure.transfer.move_pdf` recebe uma leitura de PDF, o atendimento correspondente e a pasta raiz. A validação de pendências e duplicidades entre documentos cabe à futura orquestração. Este componente opera sobre um único arquivo previamente validado.
+`infrastructure.transfer.move_pdf` recebe uma leitura de PDF, o atendimento correspondente e a pasta raiz. A validação de pendências e duplicidades entre documentos cabe ao processador de lotes. Este componente opera sobre um único arquivo previamente validado.
 
 1. Conferir a origem, detectar conflito ou mesmo arquivo e criar os diretórios faltantes.
 2. Copiar em blocos para um temporário exclusivo na pasta final. Descarregar os buffers com flush e fsync, fechar e comparar o SHA-256 do temporário com o da leitura original.
@@ -123,3 +123,30 @@ Os bytes do PDF, imagens e credenciais não fazem parte do esquema. A data usada
 `LocalStore.transfer` grava a intenção antes de chamar o componente da etapa 5. Após verificar o arquivo publicado, o componente chama a confirmação local antes de remover a origem. Um erro do SQLite nessa confirmação interrompe a remoção. A conclusão e a inserção do hash são atômicas no SQLite. Uma falha após remover a origem deixa a confirmação pendente de reconciliação. Operações incompletas e resultados CHECK_DESTINATION ficam disponíveis em `transfers_to_check`. A chamada direta de `move_pdf` continua isolada e não grava histórico.
 
 A prévia de retenção considera tentativas anteriores à data de referência menos o prazo em dias. Exclui lotes abertos, ocorrências não resolvidas e transferências incertas. Nenhuma rotina de exclusão foi habilitada.
+
+## Interface da etapa 8
+
+`main.py` inicializa Qt e abre o SQLite em AppLocalDataLocation. A janela recebe o armazenamento local e mantém a conexão na thread da interface. Os componentes gráficos ficam em `presentation`. O extra `desktop` inclui os pacotes PySide6 Essentials e PDF e o driver provisório do Firebird.
+
+A prévia usa QThread para descoberta, leitura e OCR sem movimentação, consulta hospitalar ou gravação de lotes. Os sinais atualizam a tabela e o progresso. A interrupção é consultada entre documentos. O teste do Firebird usa uma conexão própria em segundo plano e consulta apenas uma constante em transação de leitura. A senha é apagada do campo ao iniciar o teste. Após sucesso, os parâmetros de conexão são mantidos somente na memória da sessão.
+
+A tela de pendências lê o arquivo em segundo plano e compara seu hash com o histórico. O visualizador Qt PDF recebe os mesmos bytes verificados. A alteração de digitalizador e a resolução da pendência correspondente são atômicas no SQLite. Outras pendências seguem abertas. Revalidar e mover cria outra tentativa e consulta o Firebird novamente.
+
+## Orquestração e recuperação
+
+O núcleo `BatchProcessor` em `application.batch` recebe as operações de leitura, OCR, consulta e persistência por parâmetros. Não depende do Qt, de drivers ou de conexões reais. A interface usa `BatchJob` com uma conexão SQLite própria. O processamento não mantém uma transação aberta durante OCR, consultas ou operações na rede.
+
+1. Na preparação, conferir o hash da prévia e registrar cada tentativa. A prévia guarda os campos lidos em memória e descarta as imagens. Uma alteração de modelo invalida esses campos. Um erro individual não impede o próximo item. A espera por movimentação é persistida para permitir revisão após interrupção.
+2. Agrupar hashes e pares antes da primeira transferência. Conservar os dois arquivos em caso de conflito e manter qualquer cópia concluída em lote anterior. Ao revisar um único item, o operador pode escolher qual tentar arquivar. O índice de conclusões continua bloqueando hashes e pares já arquivados.
+3. Reler os PDFs elegíveis individualmente e conferir o hash antes de transferir. O pedido de parada é observado entre itens de cada fase. Documentos não iniciados permanecem na origem. A confirmação do Firebird determina a pasta individual, mesmo em lote misto.
+4. Na revisão, conferir a origem contra a tentativa anterior, aplicar modelo e números corrigidos e repetir a consulta. A nova tentativa e a baixa das pendências anteriores são gravadas na mesma transação. O resultado anterior permanece no histórico. Uma nova falha produz outra pendência.
+
+### Conferência de transferências interrompidas
+
+Na abertura da aplicação, antes de um lote e pelo comando de conferência, o sistema verifica os registros sem conclusão e os marcados para conferência. A rotina não exclui arquivos.
+
+| Constatação | Ação |
+| --- | --- |
+| Destino previamente verificado e íntegro, origem ausente e pasta da origem acessível | Concluir no SQLite e registrar o hash uma única vez. |
+| Origem íntegra e destino ausente | Registrar falha de transferência para revalidação manual. |
+| Duas cópias, divergência, falta de confirmação ou acesso incerto | Manter para conferência sem concluir nem repetir a movimentação. |

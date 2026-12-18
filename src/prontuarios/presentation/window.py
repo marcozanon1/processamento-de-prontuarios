@@ -1,0 +1,785 @@
+import sqlite3
+from pathlib import Path
+
+from PySide6.QtCore import QBuffer, QIODevice, Qt, Slot
+from PySide6.QtGui import QCloseEvent
+from PySide6.QtPdf import QPdfDocument
+from PySide6.QtPdfWidgets import QPdfView
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QComboBox,
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QProgressBar,
+    QScrollArea,
+    QSpinBox,
+    QStackedWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from prontuarios.application.batch import Review, Update
+from prontuarios.application.documents import PdfError
+from prontuarios.domain.ocr import Extraction
+from prontuarios.domain.templates import TEMPLATES
+from prontuarios.infrastructure.firebird import FirebirdSource
+from prontuarios.infrastructure.storage import LocalStore
+from prontuarios.infrastructure.transfer import TransferStatus
+from prontuarios.presentation.jobs import (
+    FIELD_NAMES,
+    BatchJob,
+    ConnectionTest,
+    Original,
+    Preview,
+)
+from prontuarios.presentation.widgets import STYLE, Table, button, icon, label, panel
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, store: LocalStore):
+        super().__init__()
+        self.store = store
+        self.batch: BatchJob | None = None
+        self.source: FirebirdSource | None = None
+        self.entries: list[Path | PdfError] = []
+        self.hashes: dict[Path, str] = {}
+        self.readings: dict[Path, Extraction] = {}
+        self.completed_rows: set[int] = set()
+        self.moved = 0
+        self.preview: Preview | None = None
+        self.test_job: ConnectionTest | None = None
+        self.setWindowTitle("Prontuários")
+        self.resize(1160, 740)
+        self.setMinimumSize(960, 640)
+        self.setStyleSheet(STYLE)
+        body = QWidget()
+        body.setObjectName("body")
+        self.setCentralWidget(body)
+        layout = QHBoxLayout(body)
+        layout.setContentsMargins(0, 0, 0, 0)
+        rail = QWidget()
+        rail.setObjectName("rail")
+        rail.setFixedWidth(224)
+        menu = QVBoxLayout(rail)
+        menu.setContentsMargins(14, 28, 14, 22)
+        menu.setSpacing(6)
+        brand = label("  Prontuários", "brand")
+        brand.setStyleSheet("color:white")
+        heading = QHBoxLayout()
+        mark = QLabel()
+        mark.setPixmap(icon("brand", "#53dcc3", 32).pixmap(32, 32))
+        heading.addWidget(mark)
+        heading.addWidget(brand, 1)
+        menu.addLayout(heading)
+        menu.addSpacing(32)
+        layout.addWidget(rail)
+        self.pages = QStackedWidget()
+        layout.addWidget(self.pages, 1)
+        self.group = QButtonGroup(self)
+        for index, (title, symbol, build) in enumerate(
+            [
+                ("Processamento", "files", self._processing),
+                ("Pendências", "pending", self._pending),
+                ("Histórico", "history", self._history),
+                ("Digitalizadores", "people", self._operators),
+                ("Configurações", "settings", self._settings),
+            ]
+        ):
+            nav = button("  " + title)
+            nav.setIcon(icon(symbol))
+            nav.setCheckable(True)
+            self.group.addButton(nav, index)
+            menu.addWidget(nav)
+            page = QWidget()
+            column = QVBoxLayout(page)
+            column.setContentsMargins(26, 28, 32, 26)
+            column.setSpacing(18)
+            column.addWidget(label(title, "heading"))
+            build(column)
+            self.pages.addWidget(page)
+        menu.addStretch()
+        menu.addWidget(label("  Ambiente de desenvolvimento"))
+        menu.addWidget(label("  Use apenas dados fictícios."))
+        self.group.button(0).setChecked(True)
+        self.group.idClicked.connect(self.pages.setCurrentIndex)
+        self.refresh()
+        if self.store.transfers_to_check():
+            self.reconcile()
+
+    def _processing(self, column: QVBoxLayout) -> None:
+        column.addWidget(
+            label(
+                "Selecione PDFs para a prévia. Processe o lote para mover os validados."
+            )
+        )
+        card, area = panel()
+        actions = QHBoxLayout()
+        self.files = button("Selecionar PDFs")
+        self.files.setIcon(icon("files", "#08776e"))
+        self.folder = button("Selecionar pasta")
+        self.folder.setIcon(icon("folder", "#08776e"))
+        self.stop = button("Interromper")
+        self.stop.setEnabled(False)
+        self.files.clicked.connect(self.choose_files)
+        self.folder.clicked.connect(self.choose_folder)
+        self.stop.clicked.connect(self.interrupt)
+        actions.addWidget(self.files)
+        actions.addWidget(self.folder)
+        actions.addStretch()
+        self.process = button("Processar lote", True)
+        self.process.setEnabled(False)
+        self.process.clicked.connect(self.process_selection)
+        actions.addWidget(self.stop)
+        actions.addWidget(self.process)
+        area.addLayout(actions)
+        self.template = QComboBox()
+        self.template.addItem("Identificação automática")
+        self.template.addItems([t.title for t in TEMPLATES])
+        self.template.currentIndexChanged.connect(self._template_changed)
+        form = QFormLayout()
+        form.addRow("Modelo da primeira página", self.template)
+        area.addLayout(form)
+        column.addWidget(card)
+        self.summary = label("Nenhum arquivo selecionado", "subheading")
+        column.addWidget(self.summary)
+        self.progress = QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setValue(0)
+        column.addWidget(self.progress)
+        self.results = Table(
+            [
+                "Arquivo",
+                "Situação",
+                "Modelo",
+                "Prontuário",
+                "Registro",
+                "Digitalizador",
+                "Criação",
+                "Páginas",
+                "Tipo",
+                "Paciente",
+                "Convênio",
+                "Data clínica",
+            ]
+        )
+        self.empty, empty = panel()
+        empty.addStretch()
+        mark = QLabel()
+        mark.setPixmap(icon("folder", "#08776e", 56).pixmap(56, 56))
+        for w in [
+            mark,
+            label("Prévia dos documentos", "subheading"),
+            label("Selecione PDFs ou uma pasta para iniciar a leitura."),
+            label("A busca inclui as subpastas."),
+        ]:
+            w.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            empty.addWidget(w)
+        empty.addStretch()
+        column.addWidget(self.empty, 1)
+        column.addWidget(self.results, 1)
+        self.results.hide()
+
+    def _template_changed(self) -> None:
+        self.readings.clear()
+        if self.entries:
+            self.summary.setText("Modelo alterado. O lote será lido novamente.")
+
+    def choose_files(self) -> None:
+        files, _ = QFileDialog.getOpenFileNames(
+            self, "Selecionar PDFs", "", "PDF (*.pdf *.PDF)"
+        )
+        if files:
+            self.start_preview([Path(f) for f in files])
+
+    def choose_folder(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Selecionar pasta")
+        if folder:
+            self.start_preview([Path(folder)])
+
+    def start_preview(self, paths: list[Path]) -> None:
+        if self.preview is not None or self.batch is not None:
+            return
+        self.entries = []
+        self.readings.clear()
+        index = self.template.currentIndex()
+        self.preview = Preview(paths, TEMPLATES[index - 1] if index else None)
+        self.preview.total.connect(self._total)
+        self.preview.item.connect(self._item)
+        self.preview.failed.connect(self._failed)
+        self.preview.finished.connect(self._done)
+        self.results.setRowCount(0)
+        self.empty.hide()
+        self.results.show()
+        self.summary.setText("Localizando PDFs…")
+        self.progress.setRange(0, 0)
+        self._busy(True)
+        self.preview.start()
+
+    def _busy(self, running: bool) -> None:
+        for widget in (self.files, self.folder, self.template):
+            widget.setEnabled(not running)
+        self.stop.setEnabled(running)
+        self.process.setEnabled(not running and bool(self.entries))
+        for index in (1, 3, 4):
+            self.group.button(index).setEnabled(not running)
+        self.recheck.setEnabled(not running)
+
+    @Slot(int)
+    def _total(self, count: int) -> None:
+        self.progress.setRange(0, max(1, count))
+        self.progress.setValue(0)
+        self.summary.setText(
+            f"Prévia · 0 de {count}" if count else "Nenhum PDF encontrado"
+        )
+
+    @Slot(object)
+    def _item(self, row: list[str]) -> None:
+        self.results.append_row(row)
+        self.progress.setValue(self.results.rowCount())
+        self.summary.setText(
+            f"Prévia · {self.results.rowCount()} de {self.progress.maximum()}"
+        )
+
+    @Slot()
+    def _failed(self) -> None:
+        self.summary.setText(
+            "Falha ao localizar os arquivos. Verifique o acesso à pasta."
+        )
+
+    def interrupt(self) -> None:
+        if self.batch:
+            self.batch.requestInterruption()
+            self.stop.setEnabled(False)
+            self.summary.setText("Interrompendo após o documento atual…")
+        if self.preview:
+            self.preview.requestInterruption()
+            self.stop.setEnabled(False)
+            self.summary.setText("Interrompendo após o documento atual…")
+
+    @Slot()
+    def _done(self) -> None:
+        if self.preview:
+            if not self.stop.isEnabled():
+                self.summary.setText(
+                    f"Leitura interrompida · Analisados {self.results.rowCount()}"
+                )
+            if self.progress.maximum() == 0:
+                self.progress.setRange(0, 1)
+            if self.stop.isEnabled() and self.progress.maximum() == len(
+                self.preview.entries
+            ):
+                self.entries = self.preview.entries
+                self.hashes = self.preview.hashes
+                self.readings.update(self.preview.readings)
+            self.preview.deleteLater()
+            self.preview = None
+        self._busy(False)
+
+    def _pending(self, column: QVBoxLayout) -> None:
+        self.pending = Table(["Arquivo", "Motivo", "Tentativa"])
+        self.pending.setMaximumHeight(128)
+        self.pending.itemSelectionChanged.connect(self._show_pending)
+        column.addWidget(self.pending)
+        self.notice = label("Nenhuma pendência aberta.")
+        toolbar = QHBoxLayout()
+        toolbar.addWidget(self.notice, 1)
+        self.recheck = button("Conferir transferências")
+        self.recheck.clicked.connect(self.reconcile)
+        toolbar.addWidget(self.recheck)
+        column.addLayout(toolbar)
+        split = QHBoxLayout()
+        self.original: Original | None = None
+        self.buffer = QBuffer(self)
+        self.document = QPdfDocument(self)
+        self.viewer = QPdfView()
+        self.viewer.setDocument(self.document)
+        self.viewer.setPageMode(QPdfView.PageMode.MultiPage)
+        self.viewer.setZoomMode(QPdfView.ZoomMode.FitToWidth)
+        split.addWidget(self.viewer, 2)
+        card, actions = panel()
+        self.details = label("Selecione uma pendência.")
+        actions.addWidget(self.details)
+        self.layout_choice = QComboBox()
+        self.layout_choice.addItem("Selecione o modelo")
+        self.layout_choice.addItems([t.title for t in TEMPLATES])
+        self.layout_choice.setMinimumWidth(165)
+        self.layout_choice.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.record = QLineEdit()
+        self.registration = QLineEdit()
+        for edit in (self.record, self.registration):
+            edit.setPlaceholderText("Em branco para reler")
+            self.layout_choice.currentIndexChanged.connect(edit.clear)
+        manual = QFormLayout()
+        manual.addRow("Modelo", self.layout_choice)
+        manual.addRow("Prontuário", self.record)
+        manual.addRow("Registro", self.registration)
+        actions.addLayout(manual)
+        actions.addWidget(label("Digitalizador"))
+        self.operator_choice = QComboBox()
+        actions.addWidget(self.operator_choice)
+        self.assign = button("Salvar digitalizador", True)
+        self.assign.clicked.connect(self.save_operator)
+        actions.addWidget(self.assign)
+        self.retry = button("Revalidar e mover", True)
+        self.retry.clicked.connect(self.retry_selected)
+        actions.addWidget(self.retry)
+        actions.addStretch()
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(card)
+        scroll.setMinimumWidth(365)
+        scroll.setStyleSheet("QScrollArea {border:none;}")
+        split.addWidget(scroll, 1)
+        column.addLayout(split, 1)
+
+    def _history(self, column: QVBoxLayout) -> None:
+        self.history_count = label("")
+        column.addWidget(self.history_count)
+        self.history = Table(
+            [
+                "Lote",
+                "Arquivo",
+                "Prontuário",
+                "Registro",
+                "Digitalizador",
+                "Páginas",
+                "Processamento",
+                "Resultado",
+            ]
+        )
+        column.addWidget(self.history)
+
+    def _operators(self, column: QVBoxLayout) -> None:
+        card, area = panel()
+        area.addWidget(label("Novo digitalizador", "subheading"))
+        row = QHBoxLayout()
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("Nome do digitalizador")
+        self.name.returnPressed.connect(self.add_operator)
+        save = button("Cadastrar", True)
+        save.clicked.connect(self.add_operator)
+        row.addWidget(self.name)
+        row.addWidget(save)
+        area.addLayout(row)
+        column.addWidget(card)
+        self.operators = Table(["Nome cadastrado"])
+        column.addWidget(self.operators)
+
+    def add_operator(self) -> None:
+        if self.name.text().strip():
+            try:
+                self.store.add_operator(self.name.text())
+                self.name.clear()
+                self.refresh()
+            except sqlite3.Error:
+                self.statusBar().showMessage(
+                    "Não foi possível salvar o cadastro.", 5000
+                )
+
+    def refresh(self) -> None:
+        self.operators.setRowCount(0)
+        self.operator_choice.clear()
+        self.operator_choice.addItem("Manter o nome lido")
+        for operator in self.store.operators():
+            self.operators.append_row([operator["name"]])
+            self.operator_choice.addItem(operator["name"], operator["id"])
+        self.history.setRowCount(0)
+        rows = self.store.history()
+        self.records = {row["id"]: row for row in rows}
+        self.history_count.setText(
+            f"Tentativas registradas no banco local · {len(rows)}"
+        )
+        self.open_items = self.store.issues()
+        pending_ids = {issue["attempt_id"] for issue in self.open_items}
+        for row in reversed(rows):
+            status = (
+                TransferStatus[row["outcome"]].value
+                if row["outcome"]
+                else ("Pendente" if row["id"] in pending_ids else "Sem movimentação")
+            )
+            self.history.append_row(
+                [
+                    str(row["batch_id"]),
+                    Path(row["source"]).name,
+                    row["medical_record"] or "—",
+                    row["registration"] or "—",
+                    row["operator_name"] or "—",
+                    str(row["pages"] or "—"),
+                    row["processed_on"],
+                    status,
+                ]
+            )
+        self.pending.setRowCount(0)
+        for issue in self.open_items:
+            record = self.records[issue["attempt_id"]]
+            reason = FIELD_NAMES.get(issue["reason"], issue["reason"])
+            self.pending.append_row(
+                [Path(record["source"]).name, reason, str(record["id"])]
+            )
+        self._show_pending()
+
+    def _show_pending(self) -> None:
+        self.document.close()
+        self.buffer.close()
+        self.buffer.setData(b"")
+        self.operator_choice.setCurrentIndex(0)
+        index = self.pending.currentRow()
+        self.assign.setEnabled(False)
+        self.retry.setEnabled(False)
+        self.layout_choice.setCurrentIndex(0)
+        self.record.clear()
+        self.registration.clear()
+        if index < 0:
+            self.notice.setText(
+                "Selecione uma pendência."
+                if self.open_items
+                else "Nenhuma pendência aberta."
+            )
+            self.details.setText("Nenhum documento selecionado.")
+            return
+        issue = self.open_items[index]
+        row = self.records[issue["attempt_id"]]
+        self.layout_choice.setCurrentIndex(
+            max(0, self.layout_choice.findText(row["layout"] or ""))
+        )
+        self.layout_choice.setToolTip(row["layout"] or "")
+        self.record.setText(row["ocr_record"] or "")
+        self.registration.setText(row["ocr_registration"] or "")
+        self.details.setText(f"Nome lido: {row['ocr_operator'] or '—'}")
+        if row["outcome"] == "CHECK_DESTINATION":
+            self.details.setText(
+                f"Origem: {row['source']}\nDestino: {row['destination']}"
+            )
+        self.operator_choice.setCurrentIndex(
+            max(0, self.operator_choice.findData(row["operator_id"]))
+        )
+        if self.original is not None:
+            return
+        if not row["sha256"]:
+            self.notice.setText(
+                "Sem leitura válida. Corrija a origem e selecione o arquivo novamente."
+            )
+            return
+        self.notice.setText("Conferindo o PDF original…")
+        self.original = Original(Path(row["source"]), row["sha256"])
+        self.original.finished.connect(self._loaded)
+        self.original.start()
+
+    @Slot()
+    def _loaded(self) -> None:
+        job = self.original
+        if job is None:
+            return
+        self.original = None
+        job.deleteLater()
+        index = self.pending.currentRow()
+        if index < 0:
+            return
+        row = self.records[self.open_items[index]["attempt_id"]]
+        if row["sha256"] != job.digest or Path(row["source"]) != job.path:
+            self._show_pending()
+            return
+        if job.content is None:
+            self.notice.setText("PDF ausente, alterado ou sem hash registrado.")
+            return
+        self.buffer.setData(job.content)
+        self.buffer.open(QIODevice.OpenModeFlag.ReadOnly)
+        self.document.load(self.buffer)
+        ready = self.document.status() == QPdfDocument.Status.Ready
+        self.assign.setVisible(row["medical_record"] is None)
+        self.assign.setEnabled(ready and not self.batch)
+        self.retry.setEnabled(
+            ready and not self.batch and row["outcome"] != "CHECK_DESTINATION"
+        )
+        self.notice.setText(
+            "Documento original conferido" if ready else "PDF indisponível."
+        )
+
+    def save_operator(self) -> None:
+        index = self.pending.currentRow()
+        operator_id = self.operator_choice.currentData()
+        if index < 0 or operator_id is None:
+            self.notice.setText(
+                "Selecione uma pendência e um digitalizador cadastrado."
+            )
+            return
+        issue = self.open_items[index]
+        try:
+            self.store.correct_operator([issue["attempt_id"]], operator_id)
+            self.refresh()
+            self.notice.setText("Digitalizador atualizado. Nome original preservado.")
+        except sqlite3.Error:
+            self.notice.setText("Falha ao salvar a correção.")
+
+    def _settings(self, column: QVBoxLayout) -> None:
+        card, area = panel()
+        area.addWidget(label("Armazenamento local", "subheading"))
+        form = QFormLayout()
+        row = QHBoxLayout()
+        settings = self.store.settings()
+        self.destination = QLineEdit(settings["destination_root"] or "")
+        browse = button("Procurar")
+        browse.clicked.connect(self.choose_destination)
+        row.addWidget(self.destination)
+        row.addWidget(browse)
+        form.addRow("Pasta de destino", row)
+        self.days = QSpinBox()
+        self.days.setRange(0, 2147483647)
+        self.days.setSpecialValueText("Sem prazo")
+        self.days.setSuffix(" dias")
+        self.days.setValue(settings["retention_days"] or 0)
+        form.addRow("Retenção do histórico", self.days)
+        area.addLayout(form)
+        area.addWidget(
+            label("A limpeza está desativada. O prazo serve apenas para consulta.")
+        )
+        save = button("Salvar configurações", True)
+        save.clicked.connect(self.save_settings)
+        area.addWidget(save, 0, Qt.AlignmentFlag.AlignLeft)
+        column.addWidget(card)
+        card, area = panel()
+        area.addWidget(label("Conexão com o Firebird", "subheading"))
+        form = QFormLayout()
+        self.database = QLineEdit()
+        self.database.setPlaceholderText("Servidor e banco de homologação")
+        self.login = QLineEdit()
+        self.password = QLineEdit()
+        self.password.setEchoMode(QLineEdit.EchoMode.Password)
+        form.addRow("Banco", self.database)
+        form.addRow("Usuário", self.login)
+        form.addRow("Senha", self.password)
+        area.addLayout(form)
+        self.test_button = button("Testar conexão")
+        self.test_button.clicked.connect(self.test_connection)
+        area.addWidget(self.test_button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.connection_status = label("Teste a conexão para usá-la nesta sessão.")
+        for edit in (self.database, self.login, self.password):
+            edit.textEdited.connect(self._forget_connection)
+        area.addWidget(self.connection_status)
+        column.addWidget(card)
+        column.addStretch()
+
+    def choose_destination(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Pasta de destino")
+        if folder:
+            self.destination.setText(folder)
+
+    def save_settings(self) -> None:
+        destination = self.destination.text().strip()
+        try:
+            self.store.configure(
+                Path(destination) if destination else None, self.days.value() or None
+            )
+            self.statusBar().showMessage("Configurações salvas.", 4000)
+        except sqlite3.Error:
+            self.statusBar().showMessage("Erro ao salvar configurações.", 4000)
+
+    def test_connection(self) -> None:
+        if not (
+            self.database.text().strip()
+            and self.login.text().strip()
+            and self.password.text()
+        ):
+            self.connection_status.setText("Informe banco, usuário e senha.")
+            return
+        source = FirebirdSource(
+            self.database.text().strip(),
+            self.login.text().strip(),
+            self.password.text(),
+        )
+        self.password.clear()
+        self.test_button.setEnabled(False)
+        self.connection_status.setText("Testando conexão…")
+        self.source = None
+        for edit in (self.database, self.login, self.password):
+            edit.setEnabled(False)
+        self.test_job = ConnectionTest(source)
+        self.test_job.result.connect(self._tested)
+        self.test_job.finished.connect(self._test_finished)
+        self.test_job.start()
+
+    def _forget_connection(self) -> None:
+        self.source = None
+        self.connection_status.setText("Teste a conexão para usá-la nesta sessão.")
+
+    @Slot(bool)
+    def _tested(self, ok: bool) -> None:
+        if self.test_job and ok:
+            self.source = self.test_job.source
+        self.connection_status.setText(
+            "Conexão de leitura confirmada."
+            if ok
+            else "Falha na conexão. Confira os dados e o cliente Firebird."
+        )
+
+    @Slot()
+    def _test_finished(self) -> None:
+        if self.test_job:
+            self.test_job.deleteLater()
+            self.test_job = None
+        self.test_button.setEnabled(True)
+        for edit in (self.database, self.login, self.password):
+            edit.setEnabled(True)
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self.preview or self.test_job or self.original or self.batch:
+            self.interrupt()
+            self.statusBar().showMessage("Aguarde a conclusão da operação para fechar.")
+            event.ignore()
+            return
+        self.document.close()
+        super().closeEvent(event)
+
+    def process_selection(self) -> None:
+        if self.entries:
+            self._launch(self.entries)
+
+    def retry_selected(self) -> None:
+        index = self.pending.currentRow()
+        layout = self.layout_choice.currentIndex()
+        if index < 0 or not self.retry.isEnabled():
+            return
+        if not layout:
+            self.notice.setText("Escolha o modelo para refazer a leitura.")
+            return
+        record = self.record.text().strip()
+        registration = self.registration.text().strip()
+        if any(
+            v and not (v.isascii() and v.isdecimal()) for v in (record, registration)
+        ):
+            self.notice.setText(
+                "Use somente dígitos ou deixe o campo vazio para reler."
+            )
+            return
+        row = self.records[self.open_items[index]["attempt_id"]]
+        review = Review(
+            row["id"],
+            row["sha256"],
+            TEMPLATES[layout - 1],
+            record,
+            registration,
+            self.operator_choice.currentData(),
+        )
+        self._launch([Path(row["source"])], review)
+
+    def _launch(
+        self, entries: list[Path | PdfError], review: Review | None = None
+    ) -> None:
+        if self.preview or self.batch or self.test_job:
+            return
+        root = self.store.settings()["destination_root"]
+        if not root or not Path(root).is_absolute() or not self.source:
+            self.group.button(4).click()
+            self.connection_status.setText(
+                "Salve uma pasta de destino absoluta e teste a conexão nesta sessão."
+            )
+            return
+        answer = QMessageBox.question(
+            self,
+            "Confirmar movimentação",
+            f"Processar {len(entries)} documento(s) para {root}?\n\n"
+            "Os PDFs validados serão removidos da origem após a verificação da cópia.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        index = self.template.currentIndex()
+        self.batch = BatchJob(
+            self.store.database_path,
+            self.source,
+            Path(root),
+            entries,
+            self.hashes,
+            TEMPLATES[index - 1] if index else None,
+            review,
+            self.readings.copy(),
+        )
+        self.readings.clear()
+        self.group.button(0).click()
+        self.entries = []
+        self.hashes = {}
+        self.completed_rows.clear()
+        self.moved = 0
+        self.results.setRowCount(0)
+        self.results.show()
+        self.empty.hide()
+        self.progress.setRange(0, 2 * len(entries))
+        self.progress.setValue(0)
+        self.summary.setText("Validando documentos…")
+        self._busy(True)
+        self.batch.updated.connect(self._update_result)
+        self.batch.finished.connect(self._batch_done)
+        self.batch.start()
+
+    @Slot(object)
+    def _update_result(self, row: Update) -> None:
+        data = row.extraction
+        encounter = row.encounter
+        values = [
+            row.path.name,
+            row.status,
+            data.template.title if data and data.template else "—",
+            data.medical_record.text if data and data.medical_record else "—",
+            data.registration.text if data and data.registration else "—",
+            data.operator.text if data and data.operator else "—",
+            data.scan_date.strftime("%d/%m/%Y") if data and data.scan_date else "—",
+            str(row.pages or "—"),
+            encounter.clinical.record_type.value if encounter else "—",
+            encounter.patient_name if encounter else "—",
+            encounter.insurance_name if encounter else "—",
+            encounter.clinical.filing_date.strftime("%d/%m/%Y") if encounter else "—",
+        ]
+        if row.index >= self.results.rowCount():
+            self.results.append_row(values)
+        else:
+            self.results.setItem(row.index, 1, QTableWidgetItem(row.status))
+        if row.final:
+            self.completed_rows.add(row.index)
+            self.moved += int(row.status == TransferStatus.MOVED.value)
+        self.progress.setValue(self.results.rowCount() + len(self.completed_rows))
+        self.summary.setText(
+            f"Analisados {self.results.rowCount()} · Movidos {self.moved} · "
+            f"Pendentes {len(self.completed_rows) - self.moved}"
+        )
+
+    def reconcile(self) -> None:
+        if self.batch or self.preview:
+            return
+        self.batch = BatchJob(self.store.database_path)
+        self.batch.finished.connect(self._batch_done)
+        self._busy(True)
+        self.pending.setEnabled(False)
+        self.retry.setEnabled(False)
+        self.assign.setEnabled(False)
+        self.batch.start()
+
+    @Slot()
+    def _batch_done(self) -> None:
+        job = self.batch
+        if job is None:
+            return
+        self.batch = None
+        job.deleteLater()
+        self.pending.setEnabled(True)
+        self.refresh()
+        if job.error:
+            self.summary.setText("Falha no lote. Confira histórico e pendências.")
+            self.notice.setText(
+                "Não foi possível concluir a operação. Confira o banco local."
+            )
+        elif not job.entries:
+            self.notice.setText(
+                "Conferência concluída. Verifique as pendências abertas."
+            )
+        elif not self.stop.isEnabled():
+            self.summary.setText("Lote interrompido · " + self.summary.text())
+        self._busy(False)

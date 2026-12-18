@@ -3,35 +3,15 @@ import subprocess
 import sys
 from collections.abc import Iterable, Iterator
 from contextlib import closing
-from dataclasses import dataclass
 from datetime import date
 from hashlib import sha256
 from pathlib import Path
 
 import pypdfium2 as pdfium  # type: ignore[import-untyped]
 
-
-@dataclass(frozen=True)
-class PageImage:
-    width: int
-    height: int
-    rgb: bytes
-
-
-@dataclass(frozen=True)
-class PdfReading:
-    path: Path
-    sha256: str
-    page_count: int
-    first_page: PageImage
-    last_page: PageImage
-    creation_date: date | None = None
-
-
-@dataclass(frozen=True)
-class PdfError:
-    path: Path
-    reason: str
+from prontuarios.application.documents import PageImage as PageImage
+from prontuarios.application.documents import PdfError as PdfError
+from prontuarios.application.documents import PdfReading as PdfReading
 
 
 def _render(document: pdfium.PdfDocument, index: int) -> PageImage:
@@ -83,7 +63,7 @@ def read_pdf(path: Path) -> PdfReading | PdfError:
     )
 
 
-def read_selection(paths: Iterable[Path]) -> Iterator[PdfReading | PdfError]:
+def discover_pdfs(paths: Iterable[Path]) -> Iterator[Path | PdfError]:
     """Read selected files and folders one PDF at a time."""
     for path in paths:
         if path.is_dir():
@@ -92,10 +72,15 @@ def read_selection(paths: Iterable[Path]) -> Iterator[PdfReading | PdfError]:
             except OSError:
                 yield PdfError(path, "Falha ao listar a pasta.")
                 continue
-            yield from read_selection(
+            yield from discover_pdfs(
                 child
                 for child in children
                 if not child.is_symlink() and not child.is_junction()
             )
         elif path.suffix.lower() == ".pdf":
-            yield read_pdf(path)
+            yield path
+
+
+def read_selection(paths: Iterable[Path]) -> Iterator[PdfReading | PdfError]:
+    for item in discover_pdfs(paths):
+        yield read_pdf(item) if isinstance(item, Path) else item

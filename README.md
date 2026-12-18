@@ -1,8 +1,8 @@
 # Processamento de prontuários
 
-Aplicação desktop planejada para identificar, renomear e mover PDFs digitalizados de prontuários e gerar relatórios de produtividade. Será executada em uma estação Windows, com processamento local e acesso ao Firebird e ao armazenamento pela rede interna do hospital.
+Aplicação desktop em Python e PySide6 para identificar, conferir e arquivar PDFs de prontuários. O processamento integra Tesseract, consultas de leitura ao Firebird, transferência verificada e histórico SQLite.
 
-**Etapas 1 a 5 implementadas localmente. Etapa 6 em desenvolvimento.** O núcleo recebe em memória a classificação e as datas clínicas, determina a data para arquivamento e indica quando a data de processamento substitui a de digitalização nos relatórios. O leitor local de PDFs calcula o SHA-256, conta as páginas e renderiza a primeira e a última. O OCR reconhece três modelos preliminares. A data de digitalização é a de criação do arquivo na origem. O nome lido é preservado para correção SQL posterior. A ausência de nome exige revisão. A consulta ao Firebird foi validada em base fictícia local. A homologação hospitalar, a interface e o instalador estão pendentes.
+**Ambiente de desenvolvimento. Use apenas dados fictícios.** Ainda faltam homologação no Windows e na rede do hospital, proteção do banco local, relatórios, backup e instalador.
 
 ## Ambiente de desenvolvimento
 
@@ -12,12 +12,39 @@ Use Git e Python 3.13 ou 3.14. O núcleo usa apenas a biblioteca padrão. No Pow
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-python -m pip install ".[firebird]" --group dev
+python -m pip install -e ".[desktop]" --group dev
 python -m pre_commit install
 python -m pre_commit run --all-files
 ```
 
 Mantenha o ambiente virtual ativo ao criar commits. Os hooks locais executam Ruff, conferência de formatação, Mypy e Pytest. Para rodar apenas os testes, use `python -m pytest`. O GitHub Actions foi configurado para executar as mesmas verificações no Windows em pushes e pull requests.
+
+## Abrir a interface
+
+Com o ambiente virtual ativo e a instalação acima concluída, execute:
+
+```powershell
+prontuarios
+```
+
+Também é possível executar `python -m prontuarios.main`. O aplicativo cria `historico.sqlite` na pasta de dados locais do aplicativo indicada pelo Qt. **Use somente dados fictícios. O SQLite ainda não está criptografado.**
+
+### Processar um lote
+
+1. Em **Configurações**, salve uma pasta absoluta de destino. Informe o banco de homologação, usuário e senha e clique em **Testar conexão**. O teste não busca pacientes. Uma conexão validada fica disponível durante a sessão. As credenciais não são gravadas no SQLite.
+2. Em **Processamento**, escolha identificação automática ou selecione um modelo. Selecione PDFs ou uma pasta para iniciar a prévia, incluindo subpastas. A prévia não movimenta arquivos.
+3. Confira a tabela e clique em **Processar lote**. Confirme o destino. O aplicativo verifica os hashes e consulta o Firebird antes da transferência. **Cada PDF validado é removido da origem após a confirmação de integridade no destino.**
+4. Acompanhe os resultados na tabela e em **Histórico**. **Interromper** conclui o item da fase atual antes de parar. Os documentos já preparados que ainda precisam de movimentação ficam em **Pendências**. Selecione novamente os que ainda não foram lidos.
+
+### Retomar pendências
+
+Em **Pendências**, selecione uma ocorrência para conferir o PDF original. Alterar o modelo limpa os números. Preencha prontuário e registro ou deixe em branco para nova leitura. Se necessário, escolha um nome cadastrado em **Digitalizadores**. Use **Revalidar e mover** para conferir o hash e consultar o Firebird novamente. Cada tentativa mantém seu próprio histórico.
+
+Lotes mistos são aceitos. Dois PDFs distintos com o mesmo par ficam para revisão antes de qualquer movimentação. Se um já estava arquivado, somente o novo fica pendente. Cópias idênticas não são excluídas automaticamente. Conflitos de nome nunca sobrescrevem o arquivo existente.
+
+Ao reabrir o aplicativo, transferências interrompidas são conferidas em segundo plano. **Conferir transferências** repete essa operação sem excluir arquivos. Se a origem e o destino existirem, confira as duas cópias antes de qualquer intervenção. A limpeza do histórico continua desativada.
+
+Para OCR, instale o Tesseract com português conforme a seção abaixo. O teste de conexão requer cliente Firebird compatível. Os testes gráficos automatizados usam Qt em modo sem tela.
 
 ## Leitura de PDFs em Python
 
@@ -96,7 +123,7 @@ with TemporaryDirectory() as folder:
         assert store.settings()["retention_days"] is None
 ```
 
-Use `save_attempt` para registrar uma tentativa e `transfer` para mover um documento validado com registro da operação. Ao reabrir o banco, `issues()` recupera pendências e erros abertos. Consulte também `transfers_to_check()` antes de repetir transferências. A reconciliação automática e a orquestração do lote ficam para a etapa 7.
+Use `save_attempt` para registrar uma tentativa e `transfer` para mover um documento validado com registro da operação. Ao reabrir o banco, `issues()` recupera pendências e erros abertos. Consulte também `transfers_to_check()` antes de repetir transferências. O método `reconcile()` verifica as operações interrompidas. A orquestração fica em `application.batch.BatchProcessor`.
 
 A limpeza está desativada. Configurar um prazo em dias permite consultar `expired_attempts` sem remover registros, identificadores ou PDFs.
 
@@ -106,10 +133,6 @@ A limpeza está desativada. Configurar um prazo em dias permite consultar `expir
 2. Confira os [requisitos e as decisões pendentes](docs/REQUIREMENTS.md), em especial o tratamento de duplicidades e a retenção de identificadores.
 3. Avalie a [arquitetura proposta](docs/ARCHITECTURE.md) e os mecanismos de recuperação de falhas.
 4. Revise o [plano incremental](docs/ROADMAP.md) e os critérios de aceitação das próximas etapas.
-
-## Fluxo de uso previsto
-
-O operador configurará o acesso ao Firebird e a pasta de destino, cadastrará os digitalizadores e selecionará PDFs ou uma pasta. A aplicação processará os itens válidos e apresentará os casos duvidosos para conferência com o PDF original. O operador poderá retomar pendências, consultar o histórico e exportar relatórios.
 
 ## Privacidade
 

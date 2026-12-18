@@ -135,3 +135,14 @@ def test_invalid_input_skips_connection(invalid: Reading | None) -> None:
         extraction = Extraction(TEMPLATES[1], invalid, OCR.registration)
         assert lookup_encounter(extraction, SOURCE) is LookupIssue.INVALID_IDENTIFIERS
         connect.assert_not_called()
+
+
+def test_connection_only_queries_constant(connection: MagicMock) -> None:
+    cur = cursor(connection)
+    cur.fetchone.return_value = (1,)
+    SOURCE.check_connection()
+    cur.execute.assert_called_once_with("SELECT 1 FROM RDB$DATABASE")
+    driver.tpb.assert_called_once_with(
+        driver.Isolation.SNAPSHOT, access_mode=driver.TraAccessMode.READ
+    )
+    connection.rollback.assert_called_once_with()

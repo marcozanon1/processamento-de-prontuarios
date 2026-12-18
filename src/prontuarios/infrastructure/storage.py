@@ -8,6 +8,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Literal
 
+from prontuarios.application.batch import DUPLICATE, PAIR_CONFLICT, WAITING, Review
 from prontuarios.application.filing import destination_path
 from prontuarios.application.lookup import Encounter, LookupIssue
 from prontuarios.domain.ocr import Extraction
@@ -41,6 +42,10 @@ def open_store(path: Path) -> Iterator["LocalStore"]:
 class LocalStore:
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db = db
+
+    @property
+    def database_path(self) -> Path:
+        return Path(self._db.execute("PRAGMA database_list").fetchone()[2])
 
     def configure(
         self, destination_root: Path | None, retention_days: int | None
@@ -100,6 +105,12 @@ class LocalStore:
                 )
                 if updated.rowcount != 1:
                     raise ValueError("Tentativa não encontrada")
+                self._db.execute(
+                    """UPDATE issues SET resolved_at=CURRENT_TIMESTAMP
+                       WHERE attempt_id=? AND kind='review' AND reason='operator'
+                       AND resolved_at IS NULL""",
+                    (attempt_id,),
+                )
 
     def save_attempt(
         self,
@@ -108,6 +119,9 @@ class LocalStore:
         processed_on: date,
         extraction: Extraction | None = None,
         lookup: Encounter | LookupIssue | None = None,
+        *,
+        staged: bool = False,
+        review: Review | None = None,
     ) -> int:
         reading = pdf if isinstance(pdf, PdfReading) else None
         encounter = lookup if isinstance(lookup, Encounter) else None
@@ -151,10 +165,42 @@ class LocalStore:
             )
             attempt = cursor.lastrowid
             assert attempt is not None
+            if review:
+                if not reading or reading.sha256 != review.digest:
+                    raise ValueError("Arquivo de revisão divergente")
+                changed = self._db.execute(
+                    """UPDATE issues SET resolved_at=CURRENT_TIMESTAMP
+                       WHERE attempt_id=? AND resolved_at IS NULL
+                       AND EXISTS (SELECT 1 FROM history WHERE id=?
+                         AND source=? AND sha256=? AND (transfer_started_at IS NULL
+                         OR (outcome IS NOT NULL AND outcome NOT IN
+                             ('CHECK_DESTINATION','MOVED'))))""",
+                    (
+                        review.attempt,
+                        review.attempt,
+                        str(reading.path.absolute()),
+                        review.digest,
+                    ),
+                )
+                if not changed.rowcount:
+                    raise ValueError("A pendência mudou. Atualize a lista.")
+                if review.operator_id is not None:
+                    self._db.execute(
+                        "UPDATE attempts SET operator_id=? WHERE id=?",
+                        (review.operator_id, attempt),
+                    )
+            if staged:
+                self._issue(attempt, "review", WAITING)
             if isinstance(pdf, PdfError):
                 self._issue(attempt, "error", pdf.reason)
             if extraction:
                 for field in extraction.review_fields:
+                    if (
+                        field == "operator"
+                        and review
+                        and review.operator_id is not None
+                    ):
+                        continue
                     self._issue(attempt, "review", field)
             if isinstance(lookup, LookupIssue):
                 kind = "error" if lookup is LookupIssue.UNAVAILABLE else "review"
@@ -255,10 +301,11 @@ class LocalStore:
         try:
             destination = destination_path(encounter, root).absolute()
         except ValueError:
-            self.add_issue(attempt, "review", TransferStatus.INVALID_NAME.value)
+            self.hold(attempt, TransferStatus.INVALID_NAME.value)
             return TransferStatus.INVALID_NAME
 
         with self._db:
+            self._clear_waiting(attempt)
             intent = self._db.execute(
                 """INSERT INTO transfers(attempt_id, destination)
                    SELECT a.id, ? FROM attempts a
@@ -321,3 +368,70 @@ class LocalStore:
                 )
                 self._issue(attempt, kind, status.value)
         return status
+
+    def _clear_waiting(self, attempt: int) -> None:
+        self._db.execute(
+            """UPDATE issues SET resolved_at=CURRENT_TIMESTAMP
+               WHERE attempt_id=? AND reason=? AND resolved_at IS NULL""",
+            (attempt, WAITING),
+        )
+
+    def hold(self, attempt: int, reason: str) -> None:
+        with self._db:
+            self._clear_waiting(attempt)
+            self._issue(attempt, "review", reason)
+
+    def conflict(self, attempt: int, manual: bool) -> str | None:
+        row = self._db.execute(
+            "SELECT * FROM attempts WHERE id=?", (attempt,)
+        ).fetchone()
+        if self.has_completed(row["sha256"]):
+            return DUPLICATE
+        if self.hashes_for(row["medical_record"], row["registration"]):
+            return PAIR_CONFLICT
+        if not manual:
+            prior = self._db.execute(
+                """SELECT a.sha256 FROM attempts a JOIN issues i ON i.attempt_id=a.id
+                   WHERE i.resolved_at IS NULL AND a.id<>? AND
+                   (a.sha256=? OR (coalesce(a.medical_record,a.ocr_record)=?
+                    AND coalesce(a.registration,a.ocr_registration)=?)) LIMIT 1""",
+                (attempt, row["sha256"], row["medical_record"], row["registration"]),
+            ).fetchone()
+            if prior:
+                return DUPLICATE if prior[0] == row["sha256"] else PAIR_CONFLICT
+        return None
+
+    def reconcile(self) -> None:
+        """Check interrupted operations without removing or overwriting any file."""
+        from prontuarios.infrastructure.transfer import inspect_transfer
+
+        for row in self.transfers_to_check():
+            status = inspect_transfer(
+                Path(row["source"]),
+                Path(row["destination"]),
+                row["sha256"],
+                row["verified_at"] is not None,
+            )
+            if row["outcome"] == status.name:
+                continue
+            with self._db:
+                updated = self._db.execute(
+                    """UPDATE transfers SET outcome=?,finished_at=CURRENT_TIMESTAMP
+                       WHERE attempt_id=? AND (outcome IS NULL OR
+                       outcome='CHECK_DESTINATION')""",
+                    (status.name, row["id"]),
+                )
+                if not updated.rowcount:
+                    continue
+                self._db.execute(
+                    """UPDATE issues SET resolved_at=CURRENT_TIMESTAMP
+                       WHERE attempt_id=? AND reason=? AND resolved_at IS NULL""",
+                    (row["id"], TransferStatus.CHECK_DESTINATION.value),
+                )
+                if status is TransferStatus.MOVED:
+                    self._db.execute(
+                        "INSERT INTO completed VALUES (?,?,?)",
+                        (row["sha256"], row["medical_record"], row["registration"]),
+                    )
+                else:
+                    self._issue(row["id"], "review", status.value)

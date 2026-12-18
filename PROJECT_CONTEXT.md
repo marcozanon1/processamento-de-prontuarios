@@ -23,7 +23,7 @@ Desenvolver uma aplicação desktop em Python para automatizar a identificação
 - Realizar busca recursiva nas subpastas.
 - Processar lotes de aproximadamente 1 a 100 documentos.
 - Os documentos são PDFs digitalizados, não pesquisáveis, com páginas A4.
-- Os lotes não misturam prontuários internos e externos.
+- Lotes mistos são permitidos. Arquivar cada documento segundo o tipo confirmado pelo Firebird.
 - PDFs que já possuam nomes no padrão esperado também devem ser processados normalmente.
 
 ### Reconhecimento de documentos
@@ -139,7 +139,7 @@ Encaminhar para revisão manual documentos com:
 - Conflitos de nomes no destino.
 - Dois PDFs diferentes associados ao mesmo registro e prontuário.
 
-Exibir o PDF original ao lado dos campos editáveis.
+Exibir o PDF original ao lado dos campos editáveis. Permitir corrigir modelo, prontuário, registro e digitalizador. Revalidar o par no Firebird antes de mover.
 
 Manter na origem os documentos cujas pendências não tenham sido resolvidas.
 
@@ -159,7 +159,7 @@ Não contabilizar novamente o processamento de um mesmo documento nas estatísti
 
 Utilizar SHA-256 como mecanismo inicial para identificar PDFs binariamente idênticos.
 
-Documentos diferentes associados ao mesmo registro e prontuário deverão ser encaminhados para revisão manual.
+Se dois PDFs diferentes tiverem o mesmo registro e prontuário no lote, revisar ambos antes da movimentação. Se um já foi arquivado em lote anterior, preservá-lo e revisar apenas o novo.
 
 Não realizar exclusões ou substituições automáticas de arquivos duplicados.
 

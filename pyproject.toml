@@ -4,7 +4,11 @@ version = "0.1.0"
 requires-python = ">=3.13"
 dependencies = ["pypdfium2==5.15.2", "numpy==2.5.5", "opencv-python-headless==5.1.0.95"]
 
+[project.gui-scripts]
+prontuarios = "prontuarios.main:main"
+
 [project.optional-dependencies]
+desktop = ["PySide6-Essentials==6.12.1", "PySide6-Pdf==6.12.1.140", "firebird-driver==2.1.2"]
 firebird = ["firebird-driver==2.1.2"]
 
 [dependency-groups]

@@ -2,25 +2,14 @@ import os
 import shutil
 import stat
 from collections.abc import Callable
-from enum import StrEnum
 from hashlib import file_digest
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from prontuarios.application.documents import TransferStatus as TransferStatus
 from prontuarios.application.filing import destination_path
 from prontuarios.application.lookup import Encounter
 from prontuarios.infrastructure.pdf import PdfReading
-
-
-class TransferStatus(StrEnum):
-    MOVED = "Movido"
-    SAME_FILE = "Origem e destino coincidem"
-    CONFLICT = "Nome já existente no destino"
-    INVALID_NAME = "Nome de arquivo inválido ou longo demais"
-    SOURCE_CHANGED = "Origem alterada ou incompatível"
-    INTEGRITY_ERROR = "Falha ao verificar a cópia temporária"
-    IO_ERROR = "Falha de acesso ou cópia"
-    CHECK_DESTINATION = "Conferir destino e origem antes de repetir a operação"
 
 
 def _digest(path: Path) -> str:
@@ -119,3 +108,33 @@ def move_pdf(
         return TransferStatus.MOVED
     except OSError:
         return failure
+
+
+def inspect_transfer(
+    source: Path, destination: Path, digest: str, verified: bool
+) -> TransferStatus:
+    """A missing source is conclusive only when its parent is accessible."""
+
+    def matches(path: Path) -> bool | None:
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            if path == source:
+                path.parent.stat()
+            return None
+        return (
+            stat.S_ISREG(info.st_mode)
+            and _digest(path) == digest
+            and _unchanged(path, info)
+        )
+
+    try:
+        original = matches(source)
+        published = matches(destination)
+    except OSError:
+        return TransferStatus.CHECK_DESTINATION
+    if verified and published and original is None:
+        return TransferStatus.MOVED
+    if original and published is None:
+        return TransferStatus.IO_ERROR
+    return TransferStatus.CHECK_DESTINATION

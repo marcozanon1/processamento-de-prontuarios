@@ -1,0 +1,171 @@
+from pathlib import Path
+
+from PySide6.QtCore import QThread, Signal
+
+from prontuarios.application.batch import BatchProcessor, Review
+from prontuarios.application.documents import PdfReading
+from prontuarios.domain.ocr import Extraction, Template
+from prontuarios.infrastructure.firebird import FirebirdSource
+from prontuarios.infrastructure.ocr import OcrError, extract
+from prontuarios.infrastructure.pdf import PdfError, discover_pdfs, read_pdf
+from prontuarios.infrastructure.storage import open_store
+
+FIELD_NAMES = {
+    "layout": "modelo",
+    "medical_record": "prontuário",
+    "registration": "registro",
+    "operator": "digitalizador",
+}
+
+
+class ConnectionTest(QThread):
+    result = Signal(bool)
+
+    def __init__(self, source: FirebirdSource):
+        super().__init__()
+        self.source = source
+
+    def run(self) -> None:
+        try:
+            self.source.check_connection()
+        except Exception:
+            # Native driver diagnostics may contain connection details.
+            self.result.emit(False)
+        else:
+            self.result.emit(True)
+
+
+class Preview(QThread):
+    total = Signal(int)
+    item = Signal(object)
+    failed = Signal()
+
+    def __init__(self, paths: list[Path], template: Template | None = None):
+        super().__init__()
+        self.paths = paths
+        self.template = template
+        self.entries: list[Path | PdfError] = []
+        self.hashes: dict[Path, str] = {}
+        self.readings: dict[Path, Extraction] = {}
+
+    def run(self) -> None:
+        try:
+            entries = []
+            for entry in discover_pdfs(self.paths):
+                if self.isInterruptionRequested():
+                    return
+                entries.append(entry)
+            self.total.emit(len(entries))
+            for entry in entries:
+                if self.isInterruptionRequested():
+                    break
+                path = entry if isinstance(entry, Path) else entry.path
+                try:
+                    row = self.inspect_pdf(entry)
+                except OcrError:
+                    row = [path.name, "Falha no OCR. Confira o Tesseract e o idioma."]
+                except Exception:
+                    row = [path.name, "Erro ao analisar o arquivo"]
+                self.entries.append(
+                    entry if path in self.hashes else PdfError(path, row[1])
+                )
+                self.item.emit(row)
+        except Exception:
+            self.failed.emit()
+
+    def inspect_pdf(self, entry: Path | PdfError) -> list[str]:
+        pdf = read_pdf(entry) if isinstance(entry, Path) else entry
+        if isinstance(pdf, PdfError):
+            return [pdf.path.name, pdf.reason]
+        self.hashes[pdf.path] = pdf.sha256
+        data = extract(pdf, manual_template=self.template)
+        self.readings[pdf.path] = data
+        fields = ", ".join(FIELD_NAMES[key] for key in data.review_fields)
+        return [
+            pdf.path.name,
+            f"Revisar {fields}" if fields else "Leitura concluída",
+            data.template.title if data.template else "—",
+            data.medical_record.text if data.medical_record else "—",
+            data.registration.text if data.registration else "—",
+            data.operator.text if data.operator else "—",
+            data.scan_date.strftime("%d/%m/%Y") if data.scan_date else "Indisponível",
+            str(pdf.page_count),
+        ]
+
+
+class Original(QThread):
+    """Read the exact snapshot represented by a pending history entry."""
+
+    def __init__(self, path: Path, digest: str) -> None:
+        super().__init__()
+        self.path = path
+        self.digest = digest
+        self.content: bytes | None = None
+
+    def run(self) -> None:
+        from hashlib import sha256
+
+        try:
+            data = self.path.read_bytes()
+        except OSError:
+            return
+        if sha256(data).hexdigest() == self.digest:
+            self.content = data
+
+
+class BatchJob(QThread):
+    updated = Signal(object)
+    failed = Signal()
+
+    def __init__(
+        self,
+        database: Path,
+        source: FirebirdSource | None = None,
+        root: Path | None = None,
+        entries: list[Path | PdfError] | None = None,
+        hashes: dict[Path, str] | None = None,
+        template: Template | None = None,
+        review: Review | None = None,
+        readings: dict[Path, Extraction] | None = None,
+    ) -> None:
+        super().__init__()
+        self.database = database
+        self.source = source
+        self.root = root
+        self.entries = entries or []
+        self.hashes = hashes
+        self.template = template
+        self.review = review
+        self.readings = readings or {}
+        self.error = False
+
+    def _recognize(self, pdf: PdfReading, template: Template | None) -> Extraction:
+        if not self.review and self.hashes and self.hashes.get(pdf.path) == pdf.sha256:
+            cached = self.readings.get(pdf.path)
+            if cached is not None:
+                return cached
+        return extract(pdf, manual_template=template)
+
+    def run(self) -> None:
+        try:
+            with open_store(self.database) as store:
+                store.reconcile()
+                if self.source and self.root:
+                    processor = BatchProcessor(
+                        store,
+                        self.source,
+                        read_pdf,
+                        self._recognize,
+                    )
+                    processor.run(
+                        self.entries,
+                        self.root,
+                        template=self.template,
+                        review=self.review,
+                        expected=self.hashes,
+                        stop=self.isInterruptionRequested,
+                        notify=self.updated.emit,
+                    )
+        except Exception:
+            self.error = True
+            self.failed.emit()

@@ -96,3 +96,21 @@ class FirebirdSource:
             raise LookupUnavailable from None
 
         return [_encounter(row) for row in rows]
+
+    def check_connection(self) -> None:
+        """Test read access without fetching any patient data."""
+        with driver.connect(
+            self.database, user=self.user, password=self.password, charset=self.charset
+        ) as connection:
+            connection.begin(
+                driver.tpb(
+                    driver.Isolation.SNAPSHOT, access_mode=driver.TraAccessMode.READ
+                )
+            )
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT 1 FROM RDB$DATABASE")
+                    if cursor.fetchone() != (1,):
+                        raise LookupUnavailable
+            finally:
+                connection.rollback()

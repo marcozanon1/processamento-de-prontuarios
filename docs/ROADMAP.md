@@ -1,6 +1,6 @@
 # Plano incremental de desenvolvimento
 
-Etapas 1 e 2 implementadas. Etapa 3 implementada localmente para os três layouts. Etapa 4 validada em ambiente local com dados fictícios. Etapa 5 validada em diretórios temporários locais. Etapa 6 iniciada. As etapas seguintes permanecem planejadas. As decisões D1 a D8 estão em [Requisitos](REQUIREMENTS.md). Uma dependência pendente limita a aceitação da parte afetada. Testes simulados não comprovam compatibilidade com o ambiente hospitalar.
+Etapas 1 e 2 implementadas. Etapa 3 implementada localmente para os três layouts. Etapa 4 validada em ambiente local com dados fictícios. Etapa 5 validada em diretórios temporários locais. Etapa 6 iniciada. Etapas 7 e 8 implementadas e verificadas em Linux. Ainda falta homologar a interface e a integração no Windows. As decisões D1 a D8 estão em [Requisitos](REQUIREMENTS.md). Uma dependência pendente limita a aceitação da parte afetada. Testes simulados não comprovam compatibilidade com o ambiente hospitalar.
 
 ## Critérios comuns a todas as etapas
 
@@ -66,17 +66,23 @@ Uma amostra por modelo não permite estimar a taxa de erro. A pontuação é inf
 
 **Verificação local** — 73 testes passaram no Linux com Python 3.14, incluindo 11 testes de persistência. Ruff, Mypy e pre-commit passaram. Foram verificadas reabertura, reversão de correções em lote, isolamento de pendências, detecção de repetição, prévia de expiração e falhas antes e depois da confirmação do destino.
 
-**Pendências** — O prazo inicial é nulo e a limpeza fica desativada por decisão do usuário. A política de descarte dos identificadores (D5) e a proteção do banco no Windows (D7) estão pendentes. A reconciliação após reinício (D8) será integrada na etapa 7.
+**Pendências** — O prazo inicial é nulo e a limpeza fica desativada por decisão do usuário. A política de descarte dos identificadores (D5) e a proteção do banco no Windows (D7) estão pendentes. A reconciliação após reinício (D8) foi integrada na etapa 7.
 
 ## 7. Processamento integrado sem interface
 
 - Orquestrar RF01 a RF09 com revisão e retomada. Resolver D2 sobre lotes mistos, D4 e D6. Integrar a recuperação de D8.
 - **Aceite** — Em lote sintético, um erro não impede o próximo item e a parada conclui o atual. Exercitar cada motivo de revisão, correção e revalidação. Confirmar permanência dos pendentes na origem. Repetir um PDF e testar hashes diferentes para o mesmo par no lote e entre sessões. Verificar ausência de dupla contagem e de exclusão automática de duplicados. Interromper a operação antes e depois da publicação e conferir recuperação sem perda.
 
+**Verificação local** — O processamento em duas fases foi testado com lotes mistos, PDFs repetidos, conflitos de identificadores e nomes, indisponibilidade do banco, falhas de OCR, interrupções e correção após reinício. Uma conferência manual com cópias dos três exemplos autorizados, OCR real e fonte de dados simulada reteve os dois documentos com o mesmo par e moveu o terceiro para uma pasta temporária. Os arquivos originais permaneceram intactos.
+
 ## 8. Interface PySide6
 
 - Disponibilizar processamento, pendências, histórico, cadastro e configurações em português brasileiro. Integrar relatórios e opções de backup nas etapas seguintes.
 - **Aceite** — No Windows, selecionar entradas, testar conexão, salvar e reabrir destino e retenção, cadastrar digitalizador e acompanhar tabela e progresso sem congelamento. Solicitar parada, reiniciar e corrigir uma pendência com o PDF ao lado dos campos, inclusive o layout (RF05 a RF07, RF12).
+
+**Implementação e verificação local** — A interface executa o lote confirmado em segundo plano, permite interrupção e apresenta o PDF ao lado dos campos de correção. A suíte Linux passou com 96 testes, incluindo 13 de lote e 9 gráficos. Ruff, Mypy e pre-commit passaram. Em verificação manual separada com Qt sem tela, Firebird 3 embarcado, dados fictícios e Tesseract, a aplicação movimentou uma cópia temporária, confirmou o SHA-256 e gravou a conclusão no SQLite.
+
+**Aceite no Windows pendente** — Validar os controles, o cliente Firebird do hospital, os caminhos, as permissões e o comportamento da unidade mapeada. Usar somente dados fictícios. Relatórios e backups permanecem nas etapas próprias.
 
 ## 9. Relatórios
 
