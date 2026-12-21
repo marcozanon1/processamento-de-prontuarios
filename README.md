@@ -19,7 +19,7 @@ O **SAME digital** lê PDFs digitalizados, confere os números de prontuário e 
 ### Primeiro acesso
 
 1. Peça à equipe de informática as pastas e os dados de acesso ao banco de testes do hospital. Se precisar instalar o programa, solicite também o instalador aprovado para Windows 64 bits.
-2. Abra **SAME digital** pelo menu **Iniciar**. Se o programa ainda não estiver instalado, execute `SAME-digital-0.1.1-windows-x64.exe` e escolha a pasta de instalação. Aceite a sugestão ou use **Procurar** para selecionar uma pasta exclusiva do aplicativo com permissão de escrita. Se o Windows bloquear a instalação, fale com a equipe de informática.
+2. Abra **SAME digital** pelo atalho criado automaticamente na área de trabalho ou pelo menu **Iniciar**. Se o programa ainda não estiver instalado, execute `SAME-digital-0.1.1-windows-x64.exe` e escolha a pasta de instalação. Aceite a sugestão ou use **Procurar** para selecionar uma pasta exclusiva do aplicativo com permissão de escrita. Se o Windows bloquear a instalação, fale com a equipe de informática.
 3. Abra **Configurações → Geral**. Em **Pasta de destino**, clique em **Procurar**, escolha onde os documentos arquivados ficarão e clique em **Salvar configurações**. A pasta de origem é onde estão os PDFs que você vai selecionar para leitura. Mantenha as duas pastas separadas.
 
 Para atualizar, crie e verifique um [backup](#backup-e-restauração) e feche o programa antes de executar o novo instalador. Para desinstalar, feche o programa e use **Aplicativos instalados** do Windows. O histórico e os arquivos do usuário permanecem na estação.

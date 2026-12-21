@@ -32,6 +32,7 @@ Section
   WriteUninstaller "$INSTDIR\Desinstalar.exe"
   Delete "$SMPROGRAMS\Prontuários.lnk"
   CreateShortcut "$SMPROGRAMS\SAME digital.lnk" "$INSTDIR\app\pythonw.exe" "-B -m iniciar" "$INSTDIR\app\same.ico"
+  CreateShortcut "$DESKTOP\SAME digital.lnk" "$INSTDIR\app\pythonw.exe" "-B -m iniciar" "$INSTDIR\app\same.ico"
   WriteRegStr HKCU "${KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${KEY}" "Publisher" "${PUBLISHER}"
   WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\app\same.ico"
@@ -43,6 +44,7 @@ SectionEnd
 
 Section "Uninstall"
   Delete "$SMPROGRAMS\SAME digital.lnk"
+  Delete "$DESKTOP\SAME digital.lnk"
   DeleteRegKey HKCU "${KEY}"
   !include "remove.nsh"
   RMDir "$INSTDIR\app"

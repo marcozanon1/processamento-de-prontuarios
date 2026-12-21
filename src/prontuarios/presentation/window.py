@@ -20,7 +20,6 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSpinBox,
     QStackedWidget,
-    QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -186,7 +185,8 @@ class MainWindow(QMainWindow):
                 "Paciente",
                 "Convênio",
                 "Data clínica",
-            ]
+            ],
+            alternate_columns=True,
         )
         self.empty, empty = panel()
         empty.addStretch()
@@ -202,6 +202,7 @@ class MainWindow(QMainWindow):
             empty.addWidget(w)
         empty.addStretch()
         column.addWidget(self.empty, 1)
+        self.results.setStyleSheet("QTableWidget::item {padding: 0 6px;}")
         column.addWidget(self.results, 1)
         self.results.hide()
 
@@ -920,7 +921,9 @@ class MainWindow(QMainWindow):
         if row.index >= self.results.rowCount():
             self.results.append_row(values)
         else:
-            self.results.setItem(row.index, 1, QTableWidgetItem(row.status))
+            status = self.results.item(row.index, 1)
+            if status is not None:
+                status.setText(row.status)
         if row.final:
             self.completed_rows.add(row.index)
             self.moved += int(row.status == TransferStatus.MOVED.value)

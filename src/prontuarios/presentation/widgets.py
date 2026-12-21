@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
@@ -94,7 +94,7 @@ def panel() -> tuple[QWidget, QVBoxLayout]:
 
 
 class Table(QTableWidget):
-    def __init__(self, headers: list[str]) -> None:
+    def __init__(self, headers: list[str], *, alternate_columns: bool = False) -> None:
         super().__init__(0, len(headers))
         self.setHorizontalHeaderLabels(headers)
         self.verticalHeader().hide()
@@ -104,7 +104,8 @@ class Table(QTableWidget):
         )
         self.horizontalHeader().setStretchLastSection(True)
         self.setShowGrid(False)
-        self.setAlternatingRowColors(True)
+        self.setAlternatingRowColors(not alternate_columns)
+        self._alternate_columns = alternate_columns
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -113,4 +114,7 @@ class Table(QTableWidget):
         index = self.rowCount()
         self.insertRow(index)
         for column, value in enumerate(values):
-            self.setItem(index, column, QTableWidgetItem(value))
+            item = QTableWidgetItem(value)
+            if self._alternate_columns and column % 2:
+                item.setBackground(QColor("#e9eef3"))
+            self.setItem(index, column, item)

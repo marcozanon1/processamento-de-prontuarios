@@ -9,7 +9,7 @@ Registre versão e SHA-256 do instalador, edição e compilação do Windows, ve
 - [ ] Confira o SHA-256 por canal confiável, manifesto, origem dos binários, ausência de dados e segredos, assinatura e redistribuição. O pacote de desenvolvimento não tem assinatura digital. Revise avisos e fontes correspondentes de Qt, PDFium e demais componentes nativos.
 - [ ] Instale offline em Windows x64 limpo sem Python, compilador, cliente Firebird, Tesseract ou ferramentas de desenvolvimento. Abra pelo menu Iniciar e confirme sucesso da autoverificação do [README](../README.md).
 - [ ] Confira o publicador **Hospital VAZ Monteiro** em Aplicativos instalados e o campo `Author` **Marco Antonio Ferreira Zanon** nos metadados do instalador.
-- [ ] Teste o destino padrão e uma pasta personalizada com espaços. Confira atalho, autoverificação, pasta sugerida na atualização e desinstalação sem perda de dados.
+- [ ] Teste o destino padrão e uma pasta personalizada com espaços. Abra o programa pelos atalhos da área de trabalho e do menu Iniciar. Confira a autoverificação e a pasta sugerida na atualização. Confirme que a desinstalação remove ambos os atalhos e preserva os dados.
 - [ ] Confira marca na janela, instalador e atalho, PDFs, acentos, calendário e escalas. Na atualização, confirme remoção do atalho antigo e continuidade do histórico.
 - [ ] Verifique proteção do volume e permissões da conta padrão sobre banco, catálogo, temporários, chave, backups, relatórios, PDFs e nomes com CPF. Mapeie a unidade nessa conta.
 - [ ] Monitore instalação, abertura, OCR, relatório e recuperação. Permita apenas destinos internos de homologação. Confirme ausência de serviços externos, servidores e serviços instalados.
