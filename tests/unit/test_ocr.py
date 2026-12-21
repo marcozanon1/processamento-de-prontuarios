@@ -89,3 +89,18 @@ def test_radiology_variant_requires_both_labels_in_order() -> None:
         assert match and match[0] == radiology and match[2] == variant
         read.side_effect = [Reading(variant.title, 90), Reading("Registro", 80)] * 8
         assert _identify(image, TEMPLATES) is None
+
+
+@pytest.mark.parametrize("text", ["00123", "12A34", "12-34", "12 34"])
+def test_numeric_ocr_preserves_zeros_and_rejects_mixed_readings(text: str) -> None:
+    with patch("subprocess.run") as run:
+        run.return_value.stdout = f"5\t1\t1\t1\t1\t1\t0\t0\t20\t10\t90\t{text}".encode()
+        result = _read(np.zeros((12, 12), dtype=np.uint8), line=True, digits_only=True)
+        assert run.call_args.args[0][-3:] == [
+            "-c",
+            "tessedit_char_whitelist=0123456789",
+            "tsv",
+        ]
+        assert result == (
+            Reading("00123", 90) if text == "00123" else Reading("", None)
+        )

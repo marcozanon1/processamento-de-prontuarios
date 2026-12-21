@@ -51,6 +51,7 @@ from prontuarios.presentation.widgets import (
     icon,
     label,
     panel,
+    sidebar_logo,
 )
 
 
@@ -90,7 +91,7 @@ class MainWindow(QMainWindow):
         brand.setWordWrap(False)
         heading = QHBoxLayout()
         mark = QLabel()
-        mark.setPixmap(self.windowIcon().pixmap(54, 45))
+        mark.setPixmap(sidebar_logo())
         heading.setSpacing(9)
         heading.addWidget(mark)
         heading.addWidget(brand, 1)

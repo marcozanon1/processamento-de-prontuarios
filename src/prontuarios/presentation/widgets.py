@@ -50,6 +50,22 @@ QProgressBar::chunk {background:#0a9386;border-radius:3px;}
 """
 
 
+def sidebar_logo() -> QPixmap:
+    svg = b"""<svg xmlns="http://www.w3.org/2000/svg" width="90" height="90"
+    viewBox="14 14 100 100" stroke-linejoin="round" stroke-linecap="round" fill="none">
+      <path d="M22 42V22H42 M86 22H106V42 M22 86V106H42 M86 106H106V86"
+            stroke="white" stroke-width="5"/>
+      <rect x="38" y="28" width="52" height="72" rx="5" fill="white"/>
+      <path d="M49 42H79 M49 52H79 M49 76H79 M49 86H69"
+            stroke="#89a9c9" stroke-width="4"/>
+      <path d="M20 64H108" stroke="#23d6c0" stroke-width="7"/>
+    </svg>"""
+    pixmap = QPixmap()
+    pixmap.loadFromData(svg)
+    pixmap.setDevicePixelRatio(2)
+    return pixmap
+
+
 def icon(name: str, color: str = "#d1e6ec", size: int = 22) -> QIcon:
     paths = {
         "files": "M6 3h8l5 5v13H6ZM14 3v6h5M9 13h7M9 17h5",

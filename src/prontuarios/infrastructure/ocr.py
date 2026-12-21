@@ -55,10 +55,17 @@ def _deskew(image: Image) -> Image:
     return _rotate(image, angle) if angle else image
 
 
-def _read(image: Image, *, line: bool = False, label: str | None = None) -> Reading:
+def _read(
+    image: Image,
+    *,
+    line: bool = False,
+    label: str | None = None,
+    digits_only: bool = False,
+) -> Reading:
     ok, encoded = cv2.imencode(".png", image)
     if not ok:
         raise OcrError("Falha ao preparar a imagem.")
+    options = ["-c", "tessedit_char_whitelist=0123456789"] if digits_only else []
     try:
         process = subprocess.run(
             [
@@ -69,6 +76,7 @@ def _read(image: Image, *, line: bool = False, label: str | None = None) -> Read
                 "por",
                 "--psm",
                 "7" if line else "6",
+                *options,
                 "tsv",
             ],
             input=encoded.tobytes(),
@@ -102,7 +110,10 @@ def _read(image: Image, *, line: bool = False, label: str | None = None) -> Read
     scores = [score for _, score in tokens]
     if label and words and words[0] == ":":
         words, scores = words[1:], scores[1:]
-    return Reading(" ".join(words), min(scores, default=None))
+    reading = Reading(" ".join(words), min(scores, default=None))
+    if digits_only and not reading.is_identifier:
+        return Reading("", None)
+    return reading
 
 
 def _crop(image: Image, region: Region) -> Image:
@@ -113,11 +124,13 @@ def _crop(image: Image, region: Region) -> Image:
     ]
 
 
-def _field(image: Image, region: Region, label: str | None = None) -> Reading:
+def _field(
+    image: Image, region: Region, label: str | None = None, *, digits_only: bool = False
+) -> Reading:
     crop = _crop(image, region)
     if not crop.size or not np.any(crop < 128):
         return Reading("", None)
-    return _read(crop, line=True, label=label)
+    return _read(crop, line=True, label=label, digits_only=digits_only)
 
 
 def _enlarge(crop: Image) -> Image:
@@ -126,7 +139,9 @@ def _enlarge(crop: Image) -> Image:
     return np.asarray(padded, dtype=np.uint8)
 
 
-def _identifier(image: Image, region: Region) -> Reading:
+def _identifier(image: Image, region: Region, *, compact: bool) -> Reading:
+    if not compact:
+        return _field(image, region, digits_only=True)
     crop = _crop(image, region)
     h, w = crop.shape
     if not crop.size:
@@ -182,10 +197,10 @@ def _identifier(image: Image, region: Region) -> Reading:
         return Reading("", None)
     original = crop.copy()
     crop[crop > 165] = 255
-    result = _read(_enlarge(crop), line=True)
+    result = _read(_enlarge(crop), line=True, digits_only=True)
     if result.is_identifier:
         return result
-    retry = _read(_enlarge(original), line=True)
+    retry = _read(_enlarge(original), line=True, digits_only=True)
     return retry if retry.is_identifier else result
 
 
@@ -287,11 +302,12 @@ def extract(
         variant = _variant(aligned, template)
 
     fields = variant or template
-    read_number = _identifier if template.compact_identifiers else _field
     return Extraction(
         template,
-        read_number(aligned, fields.medical_record),
-        read_number(aligned, fields.registration),
+        _identifier(
+            aligned, fields.medical_record, compact=template.compact_identifiers
+        ),
+        _identifier(aligned, fields.registration, compact=template.compact_identifiers),
         _operator(pdf.last_page, template),
         scan_date=pdf.creation_date,
     )

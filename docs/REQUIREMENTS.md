@@ -27,7 +27,7 @@ Aplicativo local em Python e PySide6 para uma estação Windows, sem autenticaç
 
 ## Decisões e revisão
 
-- **D1** — Internação, Radiologia (duas posições dos campos), Hemodinâmica e Ambulatorial. Pontuações informativas. Revisar layout incerto, identificadores ausentes ou inválidos e digitalizador ausente.
+- **D1** — Internação, Radiologia (duas posições dos campos), Hemodinâmica e Ambulatorial. O OCR de prontuário e registro aceita apenas dígitos de 0 a 9 e preserva zeros iniciais. Pontuações informativas. Revisar layout incerto, identificadores ausentes ou inválidos e digitalizador ausente.
 - **D2** — Hospital com Firebird 2.0.5. FDB para 2.x desde 2.0.5, firebird-driver para 3+. Seleção explícita sem repetir login com outro driver. Revisar retorno ausente, múltiplo ou inconsistente.
 - **D3** — Aplicar o padrão abaixo. Preservar a origem em colisão, origem igual ao destino ou nome acima de 255 unidades UTF-16. Nunca truncar.
 - **D4** — Comparar o lote antes de mover. PDFs distintos com o mesmo par ficam na origem para revisão. Se um já estiver arquivado, preservá-lo e revisar o novo.

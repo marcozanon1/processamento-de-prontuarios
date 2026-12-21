@@ -22,7 +22,7 @@ O **SAME digital** lê PDFs digitalizados, confere os números de prontuário e 
 2. Abra **SAME digital** pelo atalho criado automaticamente na área de trabalho ou pelo menu **Iniciar**. Se o programa ainda não estiver instalado, execute `SAME-digital-0.1.1-windows-x64.exe` e escolha a pasta de instalação. Aceite a sugestão ou use **Procurar** para selecionar uma pasta exclusiva do aplicativo com permissão de escrita. Se o Windows bloquear a instalação, fale com a equipe de informática.
 3. Abra **Configurações → Geral**. Em **Pasta de destino**, clique em **Procurar**, escolha onde os documentos arquivados ficarão e clique em **Salvar configurações**. A pasta de origem é onde estão os PDFs que você vai selecionar para leitura. Mantenha as duas pastas separadas.
 
-Para atualizar, crie e verifique um [backup](#backup-e-restauração) e feche o programa antes de executar o novo instalador. Para desinstalar, feche o programa e use **Aplicativos instalados** do Windows. O histórico e os arquivos do usuário permanecem na estação.
+Para atualizar, crie e verifique um [backup](#backup-e-restauração) e feche o programa antes de executar o novo instalador. Para desinstalar, feche o programa e use **Aplicativos instalados** do Windows. O histórico e os arquivos do usuário permanecem no computador.
 
 ### Ao abrir o programa
 
@@ -42,7 +42,7 @@ Se o teste falhar, leia a mensagem abaixo do botão. Em caso de falha de autenti
 
 Em **Configurações → Backups**, escolha a pasta protegida indicada pela equipe, mantenha **Backup diário** marcado e clique em **Salvar configurações**. Confira a data do último automático. Para criar uma cópia avulsa, use **Backup manual**. O botão **Instruções de backup** explica como guardar a chave, verificar uma cópia e restaurar o histórico.
 
-**Guarde a chave de recuperação.** Após a primeira cópia, peça à informática que copie `%LOCALAPPDATA%\Prontuarios\same-backup.key` para um local protegido, separado dos backups e da estação. Quem tiver a chave e a cópia poderá ler o histórico. Sem a chave original, as novas cópias não poderão ser recuperadas. Para cópias antigas protegidas por senha, guarde a senha original.
+**Guarde a chave de recuperação.** Após a primeira cópia, peça à informática que copie `%LOCALAPPDATA%\Prontuarios\same-backup.key` para um local protegido, separado dos backups e do computador. Quem tiver a chave e a cópia poderá ler o histórico. Sem a chave original, as novas cópias não poderão ser recuperadas. Para cópias antigas protegidas por senha, guarde a senha original.
 
 ### Processar um lote
 
@@ -94,19 +94,26 @@ Em **Digitalizadores**, selecione o nome na lista e clique em **Excluir digitali
 
 ### Backup e restauração
 
-**O backup guarda o histórico local, os cadastros, as pendências e as configurações do banco. Os PDFs ficam fora da cópia.** Combine com a equipe de informática como proteger a pasta dos documentos.
+#### 1. Como funcionam os backups
 
-- **Backup diário** funciona enquanto o programa está aberto. Se ainda não houver cópia automática do dia na pasta escolhida, o programa inicia uma ao abrir ou salvar a configuração. Ele mantém as 30 cópias automáticas mais recentes registradas nessa estação para essa pasta.
-- **Backup manual** gera uma cópia adicional mesmo com o diário desativado. As cópias manuais e as anteriores à restauração ficam fora do limite de 30.
-- **Verificar cópia** permite selecionar um arquivo `.bak` e conferir se ele pode ser lido. Só cópias antigas pedem senha. O histórico permanece intacto. Se a verificação falhar, confira a chave ou a senha antiga, o acesso à pasta e o espaço disponível.
+Cada arquivo `.bak` guarda o histórico local, os cadastros, as pendências e as configurações do banco no momento da cópia. **Os PDFs ficam fora do backup.** Combine com a equipe de informática como proteger a pasta dos documentos.
 
-**Para restaurar com o apoio da equipe de informática**
+Em **Configurações → Backups**, clique em **Procurar** e escolha uma pasta protegida, de preferência em outro disco. Marque **Backup diário** se quiser cópias automáticas e clique em **Salvar configurações**.
+
+- **Backup diário** cria uma cópia por dia com o programa aberto. Ao abrir o programa ou salvar as configurações, ele verifica se já fez a cópia do dia. Para cada pasta, o programa mantém os 30 backups automáticos mais recentes registrados neste computador.
+- **Backup manual** cria uma cópia extra quando você clicar no botão, mesmo com o diário desativado. O programa preserva todas as cópias manuais e as que cria antes de uma restauração.
+
+**Guarde a chave de recuperação.** O programa criptografa os novos backups sem pedir senha. Após a primeira cópia, peça à equipe de informática que guarde uma cópia de `%LOCALAPPDATA%\Prontuarios\same-backup.key` em local protegido, separado dos backups e do computador. Sem a chave original, não é possível recuperar esses backups.
+
+#### 2. Como restaurar um backup
 
 A restauração faz o histórico voltar à data da cópia. Os PDFs permanecem onde estão. Documentos arquivados depois dessa data podem deixar de aparecer no histórico e no controle de duplicidade.
 
-1. Aguarde o fim das operações. Abra **Configurações → Backups**.
-2. Clique em **Verificar cópia** e selecione o arquivo. Só prossiga se a verificação for bem-sucedida.
-3. Clique em **Restaurar**, escolha o mesmo arquivo e confirme. Antes da troca, o programa guarda uma cópia do histórico atual com a chave local.
+**Em outro computador**, peça à equipe de informática que coloque a chave original em `%LOCALAPPDATA%\Prontuarios` com o programa fechado. Não substitua uma chave existente. Backups antigos protegidos por senha exigem a senha original.
+
+1. Aguarde o fim das operações e abra **Configurações → Backups**.
+2. Clique em **Verificar cópia** e selecione o arquivo `.bak`. A verificação preserva o histórico atual. Se falhar, confira a chave ou a senha antiga, o acesso à pasta e o espaço disponível.
+3. Quando aparecer **Cópia íntegra e compatível**, clique em **Restaurar**, selecione o mesmo arquivo e confirme. Antes da troca, o programa cria e verifica uma cópia do histórico atual na pasta do banco.
 4. Após a reabertura, confira o histórico, as pendências, a pasta de destino e os PDFs arquivados desde a data da cópia. Resolva as diferenças antes de processar novos lotes. Confira a conexão e o agendamento diário.
 
 ---

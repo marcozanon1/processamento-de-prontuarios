@@ -3,14 +3,16 @@ from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
-from PySide6.QtCore import QThread, QTimer, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
+    QDialog,
     QFileDialog,
     QHBoxLayout,
     QInputDialog,
     QLineEdit,
     QMessageBox,
+    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
@@ -105,27 +107,51 @@ class BackupPanel(QWidget):
         self.check_daily()
 
     def instructions(self) -> None:
-        QMessageBox.information(
-            self,
-            "Como usar os backups",
-            "1. Escolha uma pasta protegida, de preferência em outro disco. "
-            "Marque Backup diário se desejar e clique em Salvar configurações. "
-            "Com o programa aberto, ele cria uma cópia por dia e mantém as "
-            "30 automáticas mais recentes por pasta.\n\n"
-            "2. Clique em Backup manual para criar uma cópia extra a qualquer "
-            "momento, mesmo com o diário desligado. As manuais são preservadas.\n\n"
-            "3. Após a primeira cópia, peça à informática que guarde uma cópia "
-            "de same-backup.key em local seguro, separado dos backups. No Windows, "
-            "o arquivo fica em %LOCALAPPDATA%\\Prontuarios. Em outra estação, "
-            "com o programa fechado, coloque a chave original nessa pasta sem "
-            "sobrescrever outra chave. Sem ela, a recuperação é impossível.\n\n"
-            "4. Use Verificar cópia e escolha o arquivo .bak. Cópias antigas "
-            "podem exigir a senha original.\n\n"
-            "5. Aguarde o fim das operações. Clique em Restaurar, escolha a cópia "
-            "verificada e confirme. O programa salva o histórico atual junto ao "
-            "banco antes da troca. Os PDFs ficam fora do backup e não são alterados. "
-            "Confira os documentos posteriores à cópia antes de retomar os lotes.",
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Instruções de backup")
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.resize(720, 520)
+        layout = QVBoxLayout(dialog)
+        guide = QTextBrowser()
+        guide.document().setDocumentMargin(16)
+        guide.setHtml(
+            "<h3>1. Como funcionam os backups</h3>"
+            "<p>O arquivo <b>.bak</b> guarda o histórico, os cadastros, as pendências "
+            "e as configurações do banco local. Guarde os PDFs separadamente.</p>"
+            "<p>Em <b>Configurações → Backups</b>, clique em <b>Procurar</b> e escolha "
+            "uma pasta protegida, de preferência em outro disco. Se quiser uma cópia "
+            "automática, marque <b>Backup diário</b>. Clique em "
+            "<b>Salvar configurações</b>.</p>"
+            "<p><b>Backup diário</b> cria uma cópia por dia com o programa aberto. "
+            "Cada pasta mantém as 30 cópias automáticas mais recentes. "
+            "<b>Backup manual</b> cria uma cópia a qualquer momento, mesmo com o "
+            "diário desativado. O programa preserva todas as cópias manuais e as "
+            "que cria antes de uma restauração.</p>"
+            "<p><b>Guarde a chave.</b> Os novos backups são criptografados sem senha. "
+            "Após a primeira cópia, peça à equipe de informática que guarde uma cópia "
+            "de <b>same-backup.key</b> em local seguro, separado dos backups e do "
+            "computador. Sem a chave original, não é possível restaurá-los.</p>"
+            "<p>Pasta da chave no Windows<br><b>%LOCALAPPDATA%\\Prontuarios</b></p>"
+            "<h3>2. Como restaurar um backup</h3>"
+            "<p>A restauração recupera os dados da data da cópia. Os PDFs permanecem "
+            "onde estão. Antes da troca, o programa salva uma cópia do histórico "
+            "atual na pasta do banco.</p>"
+            "<p><b>Em outro computador</b>, peça à equipe de informática que coloque "
+            "a chave original na pasta indicada acima, com o programa fechado. "
+            "Não substitua uma chave existente.</p>"
+            "<ol><li>Aguarde o fim das operações. Em <b>Configurações → Backups</b>, "
+            "clique em <b>Verificar cópia</b> e escolha o arquivo <b>.bak</b>. "
+            "Só backups antigos pedem a senha original.</li>"
+            "<li>Quando aparecer <b>Cópia íntegra e compatível</b>, clique em "
+            "<b>Restaurar</b>, selecione o mesmo arquivo e confirme.</li>"
+            "<li>Após a reabertura, confira o histórico e os PDFs arquivados depois "
+            "da data da cópia antes de processar novos lotes.</li></ol>"
         )
+        layout.addWidget(guide)
+        close = button("Fechar")
+        close.clicked.connect(dialog.accept)
+        layout.addWidget(close, alignment=Qt.AlignmentFlag.AlignRight)
+        dialog.open()
 
     def reload(self) -> None:
         try:

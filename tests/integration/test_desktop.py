@@ -437,10 +437,18 @@ def test_passwordless_backup_and_restore(tmp_path: Path) -> None:
 
         view.folder.setText(str(tmp_path))
         view.daily.setChecked(True)
-        with patch.object(QMessageBox, "information") as instructions:
-            view.help_button.click()
-            assert "Backup manual" in instructions.call_args.args[2]
-            assert "Restaurar" in instructions.call_args.args[2]
+        from PySide6.QtWidgets import QDialog, QTextBrowser
+
+        view.help_button.click()
+        dialog = view.findChild(QDialog)
+        assert dialog and dialog.isVisible()
+        guide = dialog.findChild(QTextBrowser)
+        assert guide
+        text = guide.toPlainText()
+        assert "Backup manual" in text and "same-backup.key" in text
+        assert text.index("Como funcionam os backups") < text.index("Como restaurar")
+        assert "Restaurar" in text and "estação" not in text
+        dialog.accept()
         view.apply.click()
         wait_for_backup("configuração e backup automático")
         assert view.settings.last_success == date.today()
