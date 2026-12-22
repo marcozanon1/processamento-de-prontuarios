@@ -1,5 +1,6 @@
 import sqlite3
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
 
 from PySide6.QtCore import QBuffer, QIODevice, Qt, Slot
@@ -197,7 +198,6 @@ class MainWindow(QMainWindow):
             ],
             alternate_columns=True,
         )
-        self.results.setStyleSheet("QTableWidget::item {padding: 0 6px;}")
         self.empty, empty = panel()
         empty.addStretch()
         mark = QLabel()
@@ -373,7 +373,6 @@ class MainWindow(QMainWindow):
         listing.setContentsMargins(0, 0, 0, 0)
         listing.setSpacing(14)
         self.pending = Table(["Arquivo", "Motivo"], alternate_columns=True)
-        self.pending.setStyleSheet("QTableWidget::item {padding: 0 6px;}")
         self.pending.setMinimumHeight(150)
         self.pending.itemSelectionChanged.connect(self._show_pending)
         listing.addWidget(self.pending, 2)
@@ -457,19 +456,20 @@ class MainWindow(QMainWindow):
         area.addLayout(split, 1)
 
     def _history(self, column: QVBoxLayout) -> None:
-        self.history_count = label("")
+        self.history_count = label("", "subheading")
         column.addWidget(self.history_count)
         self.history = Table(
             [
-                "Lote",
                 "Arquivo",
+                "Paciente",
                 "Prontuário",
                 "Registro",
                 "Digitalizador",
                 "Páginas",
                 "Processamento",
                 "Resultado",
-            ]
+            ],
+            alternate_columns=True,
         )
         column.addWidget(self.history)
 
@@ -581,13 +581,13 @@ class MainWindow(QMainWindow):
             )
             self.history.append_row(
                 [
-                    str(row["batch_id"]),
                     Path(row["source"]).name,
+                    row["patient_name"] or "—",
                     row["medical_record"] or "—",
                     row["registration"] or "—",
                     row["operator_name"] or "—",
                     str(row["pages"] or "—"),
-                    row["processed_on"],
+                    date.fromisoformat(row["processed_on"]).strftime("%d/%m/%Y"),
                     status,
                 ]
             )

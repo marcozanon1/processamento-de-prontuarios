@@ -122,6 +122,8 @@ class Table(QTableWidget):
         self.setShowGrid(False)
         self.setAlternatingRowColors(not alternate_columns)
         self._alternate_columns = alternate_columns
+        if alternate_columns:
+            self.setStyleSheet("QTableWidget::item {padding: 0 6px;}")
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)

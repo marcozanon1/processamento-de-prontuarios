@@ -289,6 +289,19 @@ def test_full_batch_then_correct_after_restart(tmp_path: Path) -> None:
             find.assert_called_once_with("001", "002")
             assert not pdf.path.exists()
             assert window.pending.rowCount() == 0 and window.history.rowCount() == 2
+            history = window.history
+            assert history.columnCount() == 8
+            for index, title in enumerate(("Arquivo", "Paciente", "Prontuário")):
+                header = history.horizontalHeaderItem(index)
+                assert header and header.text() == title
+            filename = history.item(0, 0)
+            patient = history.item(0, 1)
+            unknown = history.item(1, 1)
+            assert filename and filename.text() == pdf.path.name
+            assert patient and patient.text() == encounter.patient_name
+            assert unknown and unknown.text() == "—"
+            assert patient.background() != filename.background()
+            assert history.styleSheet() == window.results.styleSheet()
             assert window.moved == 1
             assert len(list((root / "externo" / "2024" / "2").glob("*.pdf"))) == 1
             window.close()
