@@ -33,6 +33,12 @@ class Review:
     operator_id: int | None = None
 
 
+@dataclass(frozen=True, repr=False)
+class Archived:
+    attempt: int
+    destination: Path
+
+
 class Journal(Protocol):
     def start_batch(self) -> int: ...
     def finish_batch(self, batch_id: int) -> None: ...
@@ -51,7 +57,8 @@ class Journal(Protocol):
         self, attempt: int, kind: Literal["review", "error"], reason: str
     ) -> None: ...
     def hold(self, attempt: int, reason: str) -> None: ...
-    def conflict(self, attempt: int, manual: bool) -> str | None: ...
+    def conflict(self, attempt: int, manual: bool) -> str | Archived | None: ...
+    def replace_completion(self, attempt: int, archived: Archived) -> None: ...
     def transfer(
         self, attempt: int, pdf: PdfReading, encounter: Encounter, root: Path
     ) -> TransferStatus: ...
@@ -99,6 +106,7 @@ class BatchProcessor:
         stop: Callable[[], bool] = lambda: False,
         notify: Callable[[Update], None] = lambda _: None,
         expected: dict[Path, str] | None = None,
+        confirm_replace: Callable[[int], bool] = lambda _: False,
     ) -> None:
         if review and len(entries) != 1:
             raise ValueError("A revisão exige um único documento")
@@ -124,7 +132,9 @@ class BatchProcessor:
                 )
                 if candidate:
                     candidates.append(candidate)
-            self._publish(candidates, root, review is not None, stop, notify)
+            self._publish(
+                candidates, root, review is not None, stop, notify, confirm_replace
+            )
         finally:
             self.journal.finish_batch(batch)
 
@@ -206,6 +216,7 @@ class BatchProcessor:
         manual: bool,
         stop: Callable[[], bool],
         notify: Callable[[Update], None],
+        confirm_replace: Callable[[int], bool],
     ) -> None:
         hashes = Counter(c.digest for c in candidates)
         pairs: dict[tuple[str, str], set[str]] = defaultdict(set)
@@ -214,17 +225,24 @@ class BatchProcessor:
                 pairs[c.pair].add(c.digest)
         for c in candidates:
             row = c.update
-            reason = None
+            reason: str | None = None
+            archived = None
             if c.pair and len(pairs[c.pair]) > 1:
                 reason = PAIR_CONFLICT
             elif hashes[c.digest] > 1:
                 reason = DUPLICATE
             elif not row.final:
-                reason = self.journal.conflict(c.attempt, manual)
+                conflict = self.journal.conflict(c.attempt, manual)
+                if isinstance(conflict, Archived):
+                    archived = conflict
+                else:
+                    reason = conflict
             if reason is None and row.final:
                 continue
             if not reason and stop():
                 reason = INTERRUPTED
+            if not reason and archived and not confirm_replace(row.index):
+                reason = DUPLICATE
             if reason:
                 self.journal.hold(c.attempt, reason)
                 status = reason
@@ -235,6 +253,9 @@ class BatchProcessor:
                     if isinstance(pdf, PdfError) or pdf.sha256 != c.digest:
                         status = CHANGED
                         self.journal.hold(c.attempt, status)
+                    elif archived:
+                        self.journal.replace_completion(c.attempt, archived)
+                        status = TransferStatus.REPLACED.value
                     else:
                         status = self.journal.transfer(
                             c.attempt, pdf, row.encounter, root

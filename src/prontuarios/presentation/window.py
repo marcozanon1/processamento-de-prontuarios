@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QScrollArea,
     QSpinBox,
+    QSplitter,
     QStackedWidget,
     QTabWidget,
     QVBoxLayout,
@@ -69,6 +70,7 @@ class MainWindow(QMainWindow):
         self.readings: dict[Path, Extraction] = {}
         self.completed_rows: set[int] = set()
         self.moved = 0
+        self.replaced = 0
         self.preview: Preview | None = None
         self.test_job: ConnectionTest | None = None
         self.setWindowTitle(APP_NAME)
@@ -195,6 +197,7 @@ class MainWindow(QMainWindow):
             ],
             alternate_columns=True,
         )
+        self.results.setStyleSheet("QTableWidget::item {padding: 0 6px;}")
         self.empty, empty = panel()
         empty.addStretch()
         mark = QLabel()
@@ -209,14 +212,13 @@ class MainWindow(QMainWindow):
             empty.addWidget(w)
         empty.addStretch()
         column.addWidget(self.empty, 1)
-        self.results.setStyleSheet("QTableWidget::item {padding: 0 6px;}")
         column.addWidget(self.results, 1)
         self.results.hide()
 
     def _template_changed(self) -> None:
         self.readings.clear()
         if self.entries:
-            self.summary.setText("Modelo alterado. O lote será lido novamente.")
+            self._set_summary("Modelo alterado. O lote será lido novamente.")
 
     def choose_files(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(
@@ -244,10 +246,17 @@ class MainWindow(QMainWindow):
         self.results.setRowCount(0)
         self.empty.hide()
         self.results.show()
-        self.summary.setText("Localizando PDFs…")
         self.progress.setRange(0, 0)
+        self._set_summary("Localizando PDFs…")
         self._busy(True)
         self.preview.start()
+
+    def _set_summary(self, text: str) -> None:
+        self.summary.setText(text)
+        self.pending_summary.setText(text.replace(" · ", "\n"))
+        self.pending_progress.setRange(self.progress.minimum(), self.progress.maximum())
+        self.pending_progress.setValue(self.progress.value())
+        self.progress_panel.show()
 
     def _busy(self, running: bool) -> None:
         for widget in (self.files, self.folder, self.template):
@@ -262,15 +271,16 @@ class MainWindow(QMainWindow):
             running and bool(self.preview or (self.batch and self.batch.entries))
         )
         self.process.setEnabled(not running and bool(self.entries))
-        for index in (1, 4, 5):
-            self.group.button(index).setEnabled(not running)
+        self.pending_editor.setEnabled(not running)
         self.recheck.setEnabled(not running)
+        self.backups.recover.setEnabled(not running)
+        self._update_operator_actions()
 
     @Slot(int)
     def _total(self, count: int) -> None:
         self.progress.setRange(0, max(1, count))
         self.progress.setValue(0)
-        self.summary.setText(
+        self._set_summary(
             f"Prévia · 0 de {count}" if count else "Nenhum PDF encontrado"
         )
 
@@ -278,15 +288,13 @@ class MainWindow(QMainWindow):
     def _item(self, row: list[str]) -> None:
         self.results.append_row(row)
         self.progress.setValue(self.results.rowCount())
-        self.summary.setText(
+        self._set_summary(
             f"Prévia · {self.results.rowCount()} de {self.progress.maximum()}"
         )
 
     @Slot()
     def _failed(self) -> None:
-        self.summary.setText(
-            "Falha ao localizar os arquivos. Verifique o acesso à pasta."
-        )
+        self._set_summary("Falha ao localizar os arquivos. Verifique o acesso à pasta.")
 
     def interrupt(self) -> None:
         job = self.preview or self.batch
@@ -295,7 +303,7 @@ class MainWindow(QMainWindow):
                 self._cancel()
                 return
             self.stop.setEnabled(False)
-            self.summary.setText("Interrompendo após o documento atual…")
+            self._set_summary("Interrompendo após o documento atual…")
             job.pause()
 
     @Slot()
@@ -313,9 +321,9 @@ class MainWindow(QMainWindow):
                 if self.progress.maximum()
                 else "Localizando PDFs"
             )
-            self.summary.setText(f"Leitura pausada · {text}")
+            self._set_summary(f"Leitura pausada · {text}")
         else:
-            self.summary.setText(
+            self._set_summary(
                 f"Lote pausado · Movidos {self.moved} de {len(job.entries)}"
             )
 
@@ -325,7 +333,7 @@ class MainWindow(QMainWindow):
             self.resume.hide()
             self.process.show()
             self.stop.setText("Interromper")
-            self.summary.setText("Continuando a leitura…")
+            self._set_summary("Continuando a leitura…")
             job.resume()
 
     def _cancel(self) -> None:
@@ -339,7 +347,7 @@ class MainWindow(QMainWindow):
     def _done(self) -> None:
         if self.preview:
             if self.preview.cancelled:
-                self.summary.setText(
+                self._set_summary(
                     f"Leitura interrompida · Analisados {self.results.rowCount()}"
                 )
             if self.progress.maximum() == 0:
@@ -350,22 +358,54 @@ class MainWindow(QMainWindow):
                 self.entries = self.preview.entries
                 self.hashes = self.preview.hashes
                 self.readings.update(self.preview.readings)
+            self._set_summary(self.summary.text())
             self.preview.deleteLater()
             self.preview = None
         self._busy(False)
 
     def _pending(self, column: QVBoxLayout) -> None:
-        self.pending = Table(["Arquivo", "Motivo", "Tentativa"])
-        self.pending.setMaximumHeight(128)
+        panes = QSplitter(Qt.Orientation.Vertical)
+        panes.setChildrenCollapsible(False)
+        panes.setHandleWidth(10)
+        column.addWidget(panes, 1)
+        top = QWidget()
+        listing = QHBoxLayout(top)
+        listing.setContentsMargins(0, 0, 0, 0)
+        listing.setSpacing(14)
+        self.pending = Table(["Arquivo", "Motivo"], alternate_columns=True)
+        self.pending.setStyleSheet("QTableWidget::item {padding: 0 6px;}")
+        self.pending.setMinimumHeight(150)
         self.pending.itemSelectionChanged.connect(self._show_pending)
-        column.addWidget(self.pending)
+        listing.addWidget(self.pending, 2)
+        self.progress_panel, info = panel()
+        info.setSpacing(8)
+        info.setContentsMargins(16, 10, 16, 10)
+        info.addStretch()
+        info.addWidget(label("Processamento", "subheading"))
+        self.pending_summary = label("")
+        self.pending_summary.setWordWrap(True)
+        info.addWidget(self.pending_summary)
+        self.pending_progress = QProgressBar()
+        self.pending_progress.setTextVisible(False)
+        info.addWidget(self.pending_progress)
+        info.addStretch()
+        listing.addWidget(self.progress_panel, 1)
+        self.progress_panel.hide()
+        panes.addWidget(top)
+        review = QWidget()
+        review.setMinimumHeight(220)
+        area = QVBoxLayout(review)
+        area.setContentsMargins(0, 0, 0, 0)
+        area.setSpacing(8)
+        panes.addWidget(review)
+        panes.setSizes([225, 365])
         self.notice = label("Nenhuma pendência aberta.")
         toolbar = QHBoxLayout()
         toolbar.addWidget(self.notice, 1)
         self.recheck = button("Conferir transferências")
         self.recheck.clicked.connect(self.reconcile)
         toolbar.addWidget(self.recheck)
-        column.addLayout(toolbar)
+        area.addLayout(toolbar)
         split = QHBoxLayout()
         self.original: Original | None = None
         self.buffer = QBuffer(self)
@@ -376,6 +416,9 @@ class MainWindow(QMainWindow):
         self.viewer.setZoomMode(QPdfView.ZoomMode.FitToWidth)
         split.addWidget(self.viewer, 2)
         card, actions = panel()
+        actions.setContentsMargins(14, 10, 14, 10)
+        actions.setSpacing(6)
+        self.pending_editor = card
         self.details = label("Selecione uma pendência.")
         actions.addWidget(self.details)
         self.layout_choice = QComboBox()
@@ -411,7 +454,7 @@ class MainWindow(QMainWindow):
         scroll.setMinimumWidth(365)
         scroll.setStyleSheet("QScrollArea {border:none;}")
         split.addWidget(scroll, 1)
-        column.addLayout(split, 1)
+        area.addLayout(split, 1)
 
     def _history(self, column: QVBoxLayout) -> None:
         self.history_count = label("")
@@ -451,13 +494,14 @@ class MainWindow(QMainWindow):
         column.addWidget(self.operators)
         self.remove_operator = button("Excluir digitalizador")
         self.remove_operator.setEnabled(False)
-        self.operators.itemSelectionChanged.connect(
-            lambda: self.remove_operator.setEnabled(
-                bool(self.operators.selectedItems())
-            )
-        )
+        self.operators.itemSelectionChanged.connect(self._update_operator_actions)
         self.remove_operator.clicked.connect(self.delete_operator)
         column.addWidget(self.remove_operator, 0, Qt.AlignmentFlag.AlignRight)
+
+    def _update_operator_actions(self) -> None:
+        self.remove_operator.setEnabled(
+            self.batch is None and bool(self.operators.selectedItems())
+        )
 
     def delete_operator(self) -> None:
         selection = self.operators.selectedItems()
@@ -490,14 +534,14 @@ class MainWindow(QMainWindow):
             try:
                 self.store.add_operator(self.name.text())
                 self.name.clear()
-                self.refresh()
+                self._refresh_operators()
             except sqlite3.Error:
                 self.statusBar().showMessage(
                     "Não foi possível salvar o cadastro.", 5000
                 )
 
-    def refresh(self) -> None:
-        self.reports.refresh()
+    def _refresh_operators(self) -> None:
+        selected = self.operator_choice.currentData()
         self.operators.setRowCount(0)
         self.operator_choice.clear()
         self.operator_choice.addItem("Manter o nome lido")
@@ -507,19 +551,33 @@ class MainWindow(QMainWindow):
             assert item is not None
             item.setData(Qt.ItemDataRole.UserRole, operator["id"])
             self.operator_choice.addItem(operator["name"], operator["id"])
+        self._select_operator(selected)
+
+    def _select_operator(self, operator_id: int | None) -> None:
+        choice = self.operator_choice.findData(operator_id)
+        if choice < 0 and operator_id is not None:
+            self.operator_choice.setItemText(0, "Manter vínculo anterior")
+            self.operator_choice.setItemData(0, operator_id)
+        self.operator_choice.setCurrentIndex(max(0, choice))
+
+    def refresh(self) -> None:
+        self.reports.refresh()
+        self._refresh_operators()
         self.history.setRowCount(0)
         rows = self.store.history()
         self.records = {row["id"]: row for row in rows}
         self.history_count.setText(
             f"Tentativas registradas no banco local · {len(rows)}"
         )
-        self.open_items = self.store.issues()
-        pending_ids = {issue["attempt_id"] for issue in self.open_items}
+        reasons: dict[int, list[str]] = {}
+        for issue in self.store.issues():
+            reason = FIELD_NAMES.get(issue["reason"], issue["reason"])
+            reasons.setdefault(issue["attempt_id"], []).append(reason)
         for row in reversed(rows):
             status = (
                 TransferStatus[row["outcome"]].value
                 if row["outcome"]
-                else ("Pendente" if row["id"] in pending_ids else "Sem movimentação")
+                else ("Pendente" if row["id"] in reasons else "Sem movimentação")
             )
             self.history.append_row(
                 [
@@ -534,12 +592,18 @@ class MainWindow(QMainWindow):
                 ]
             )
         self.pending.setRowCount(0)
-        for issue in self.open_items:
-            record = self.records[issue["attempt_id"]]
-            reason = FIELD_NAMES.get(issue["reason"], issue["reason"])
+        self.pending_ids = list(reasons)
+        for attempt, messages in reasons.items():
+            record = self.records[attempt]
             self.pending.append_row(
-                [Path(record["source"]).name, reason, str(record["id"])]
+                [
+                    Path(record["source"]).name,
+                    " · ".join(dict.fromkeys(messages)),
+                ]
             )
+            item = self.pending.item(self.pending.rowCount() - 1, 0)
+            if item:
+                item.setToolTip(f"Tentativa {attempt}")
         self._show_pending()
 
     def _show_pending(self) -> None:
@@ -558,13 +622,12 @@ class MainWindow(QMainWindow):
         if index < 0:
             self.notice.setText(
                 "Selecione uma pendência."
-                if self.open_items
+                if self.pending_ids
                 else "Nenhuma pendência aberta."
             )
             self.details.setText("Nenhum documento selecionado.")
             return
-        issue = self.open_items[index]
-        row = self.records[issue["attempt_id"]]
+        row = self.records[self.pending_ids[index]]
         self.layout_choice.setCurrentIndex(
             max(0, self.layout_choice.findText(row["layout"] or ""))
         )
@@ -576,11 +639,7 @@ class MainWindow(QMainWindow):
             self.details.setText(
                 f"Origem: {row['source']}\nDestino: {row['destination']}"
             )
-        choice = self.operator_choice.findData(row["operator_id"])
-        if choice < 0 and row["operator_id"] is not None:
-            self.operator_choice.setItemText(0, "Manter vínculo anterior")
-            self.operator_choice.setItemData(0, row["operator_id"])
-        self.operator_choice.setCurrentIndex(max(0, choice))
+        self._select_operator(row["operator_id"])
         if self.original is not None:
             return
         if not row["sha256"]:
@@ -603,7 +662,7 @@ class MainWindow(QMainWindow):
         index = self.pending.currentRow()
         if index < 0:
             return
-        row = self.records[self.open_items[index]["attempt_id"]]
+        row = self.records[self.pending_ids[index]]
         if row["sha256"] != job.digest or Path(row["source"]) != job.path:
             self._show_pending()
             return
@@ -631,9 +690,8 @@ class MainWindow(QMainWindow):
                 "Selecione uma pendência e um digitalizador cadastrado."
             )
             return
-        issue = self.open_items[index]
         try:
-            self.store.correct_operator([issue["attempt_id"]], operator_id)
+            self.store.correct_operator([self.pending_ids[index]], operator_id)
             self.refresh()
             self.notice.setText("Digitalizador atualizado. Nome original preservado.")
         except sqlite3.Error:
@@ -889,7 +947,7 @@ class MainWindow(QMainWindow):
                 "Use somente dígitos ou deixe o campo vazio para reler."
             )
             return
-        row = self.records[self.open_items[index]["attempt_id"]]
+        row = self.records[self.pending_ids[index]]
         review = Review(
             row["id"],
             row["sha256"],
@@ -936,21 +994,42 @@ class MainWindow(QMainWindow):
             self.readings.copy(),
         )
         self.readings.clear()
-        self.group.button(0).click()
         self.entries = []
         self.hashes = {}
         self.completed_rows.clear()
         self.moved = 0
+        self.replaced = 0
         self.results.setRowCount(0)
         self.results.show()
         self.empty.hide()
         self.progress.setRange(0, 2 * len(entries))
         self.progress.setValue(0)
-        self.summary.setText("Validando documentos…")
+        self._set_summary("Revalidando PDF…" if review else "Validando documentos…")
         self._busy(True)
         self.batch.updated.connect(self._update_result)
+        self.batch.replacement_requested.connect(
+            self._confirm_replace, Qt.ConnectionType.BlockingQueuedConnection
+        )
         self.batch.finished.connect(self._batch_done)
         self.batch.start()
+
+    @Slot(int)
+    def _confirm_replace(self, index: int) -> None:
+        job = self.batch
+        if not job or job.cancelled:
+            return
+        self.results.selectRow(index)
+        answer = QMessageBox.question(
+            self,
+            "PDF já arquivado",
+            f"O PDF da linha {index + 1} já foi arquivado. Deseja substituir "
+            "o registro anterior pelo novo no banco de dados?\n\n"
+            "Os dois arquivos serão preservados. Apenas o novo registro "
+            "contará na produtividade.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        job.replacement_allowed = answer == QMessageBox.StandardButton.Yes
 
     @Slot(object)
     def _update_result(self, row: Update) -> None:
@@ -979,10 +1058,16 @@ class MainWindow(QMainWindow):
         if row.final:
             self.completed_rows.add(row.index)
             self.moved += int(row.status == TransferStatus.MOVED.value)
+            self.replaced += int(row.status == TransferStatus.REPLACED.value)
         self.progress.setValue(self.results.rowCount() + len(self.completed_rows))
-        self.summary.setText(
+        pending = len(self.completed_rows) - self.moved - self.replaced
+        updated = f"Atualizados {self.replaced} · " if self.replaced else ""
+        if self.batch and self.batch.review:
+            self._set_summary(row.status)
+            return
+        self._set_summary(
             f"Analisados {self.results.rowCount()} · Movidos {self.moved} · "
-            f"Pendentes {len(self.completed_rows) - self.moved}"
+            f"{updated}Pendentes {pending}"
         )
 
     def reconcile(self) -> None:
@@ -1006,7 +1091,7 @@ class MainWindow(QMainWindow):
         self.pending.setEnabled(True)
         self.refresh()
         if job.error:
-            self.summary.setText("Falha no lote. Confira histórico e pendências.")
+            self._set_summary("Falha no lote. Confira histórico e pendências.")
             self.notice.setText(
                 "Não foi possível concluir a operação. Confira o banco local."
             )
@@ -1015,5 +1100,5 @@ class MainWindow(QMainWindow):
                 "Conferência concluída. Verifique as pendências abertas."
             )
         elif job.cancelled:
-            self.summary.setText("Lote interrompido · " + self.summary.text())
+            self._set_summary("Lote interrompido · " + self.summary.text())
         self._busy(False)

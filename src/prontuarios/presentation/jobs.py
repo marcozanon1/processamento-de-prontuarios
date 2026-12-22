@@ -179,6 +179,7 @@ class Original(QThread):
 
 
 class BatchJob(PausableJob):
+    replacement_requested = Signal(int)
     updated = Signal(object)
     failed = Signal()
 
@@ -203,6 +204,12 @@ class BatchJob(PausableJob):
         self.review = review
         self.readings = readings or {}
         self.error = False
+        self.replacement_allowed = False
+
+    def _confirm_replace(self, index: int) -> bool:
+        self.replacement_allowed = False
+        self.replacement_requested.emit(index)
+        return self.replacement_allowed and not self.cancelled
 
     def _recognize(self, pdf: PdfReading, template: Template | None) -> Extraction:
         if not self.review and self.hashes and self.hashes.get(pdf.path) == pdf.sha256:
@@ -230,6 +237,7 @@ class BatchJob(PausableJob):
                         expected=self.hashes,
                         stop=self.checkpoint,
                         notify=self.updated.emit,
+                        confirm_replace=self._confirm_replace,
                     )
         except Exception:
             self.error = True

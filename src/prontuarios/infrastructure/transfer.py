@@ -26,6 +26,15 @@ def _unchanged(path: Path, before: os.stat_result) -> bool:
     )
 
 
+def matches_archive(path: Path, digest: str) -> bool:
+    original = path.lstat()
+    return (
+        stat.S_ISREG(original.st_mode)
+        and _digest(path) == digest
+        and _unchanged(path, original)
+    )
+
+
 def _publish(temporary: Path, destination: Path) -> None:
     # Both operations fail if another writer has already claimed this name.
     if os.name == "nt":

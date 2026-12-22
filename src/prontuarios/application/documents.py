@@ -29,6 +29,8 @@ class PdfError:
 
 class TransferStatus(StrEnum):
     MOVED = "Movido"
+    SUPERSEDED = "Registro anterior substituído"
+    REPLACED = "Registro atualizado"
     SAME_FILE = "Origem e destino coincidem"
     CONFLICT = "Nome já existente no destino"
     INVALID_NAME = "Nome de arquivo inválido ou longo demais"

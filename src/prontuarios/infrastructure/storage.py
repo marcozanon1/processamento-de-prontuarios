@@ -8,7 +8,13 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Literal
 
-from prontuarios.application.batch import DUPLICATE, PAIR_CONFLICT, WAITING, Review
+from prontuarios.application.batch import (
+    DUPLICATE,
+    PAIR_CONFLICT,
+    WAITING,
+    Archived,
+    Review,
+)
 from prontuarios.application.filing import destination_path
 from prontuarios.application.lookup import Encounter, LookupIssue
 from prontuarios.application.reports import (
@@ -19,7 +25,11 @@ from prontuarios.application.reports import (
 from prontuarios.domain.ocr import Extraction
 from prontuarios.infrastructure.pdf import PdfError, PdfReading
 from prontuarios.infrastructure.schema import MIGRATE_V2, SCHEMA
-from prontuarios.infrastructure.transfer import TransferStatus, move_pdf
+from prontuarios.infrastructure.transfer import (
+    TransferStatus,
+    matches_archive,
+    move_pdf,
+)
 
 
 @contextmanager
@@ -195,7 +205,7 @@ class LocalStore:
                        AND EXISTS (SELECT 1 FROM history WHERE id=?
                          AND source=? AND sha256=? AND (transfer_started_at IS NULL
                          OR (outcome IS NOT NULL AND outcome NOT IN
-                             ('CHECK_DESTINATION','MOVED'))))""",
+                             ('CHECK_DESTINATION','MOVED','REPLACED','SUPERSEDED'))))""",
                     (
                         review.attempt,
                         review.attempt,
@@ -230,13 +240,12 @@ class LocalStore:
 
     def productivity(self, filters: ReportFilter) -> ProductivityReport:
         start, end = filters.period or (date.min, date.max)
-        # MOVED and the unique completed hash are committed together. Other
-        # attempts may share the hash but never contribute to these sums.
+        # Only the current completion contributes, even after replacement.
         rows = self._db.execute(
             """SELECT operator_name, sum(record_type='interno'),
                       sum(record_type='externo'), sum(pages), sum(used_processing_date)
                FROM history
-               WHERE outcome='MOVED' AND reporting_date BETWEEN ? AND ?
+               WHERE outcome IN ('MOVED','REPLACED') AND reporting_date BETWEEN ? AND ?
                  AND (? IS NULL OR record_type=?)
                GROUP BY operator_name
                ORDER BY operator_name COLLATE NOCASE, operator_name""",
@@ -423,12 +432,64 @@ class LocalStore:
             self._clear_waiting(attempt)
             self._issue(attempt, "review", reason)
 
-    def conflict(self, attempt: int, manual: bool) -> str | None:
+    def _archived(self, attempt: int) -> Archived | None:
+        prior = self._db.execute(
+            """SELECT h.id, h.destination FROM attempts a
+               JOIN completed c ON c.sha256=a.sha256
+                 AND c.medical_record=a.medical_record AND c.registration=a.registration
+               JOIN history h ON h.sha256=c.sha256 AND h.medical_record=c.medical_record
+                 AND h.registration=c.registration
+               WHERE a.id=? AND h.outcome IN ('MOVED','REPLACED')
+                 AND h.verified_at IS NOT NULL""",
+            (attempt,),
+        ).fetchall()
+        if len(prior) != 1:
+            return None
+        return Archived(prior[0]["id"], Path(prior[0]["destination"]))
+
+    def replace_completion(self, attempt: int, archived: Archived) -> None:
+        row = self._db.execute(
+            "SELECT sha256, medical_record, registration FROM attempts WHERE id=?",
+            (attempt,),
+        ).fetchone()
+        if not row or not matches_archive(archived.destination, row["sha256"]):
+            raise ValueError("Arquivo arquivado divergente")
+        with self._db:
+            # Acquire the write lock before rechecking the confirmed completion.
+            waiting = self._db.execute(
+                """UPDATE issues SET resolved_at=CURRENT_TIMESTAMP
+                   WHERE attempt_id=? AND reason=? AND resolved_at IS NULL""",
+                (attempt, WAITING),
+            )
+            if waiting.rowcount != 1 or self._archived(attempt) != archived:
+                raise ValueError("A conclusão mudou")
+            inserted = self._db.execute(
+                """INSERT INTO transfers
+                   (attempt_id,destination,verified_at,finished_at,outcome)
+                   SELECT ?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'REPLACED'
+                   WHERE NOT EXISTS (SELECT 1 FROM issues
+                     WHERE attempt_id=? AND resolved_at IS NULL)
+                   AND NOT EXISTS (SELECT 1 FROM history WHERE
+                     (sha256=? OR (medical_record=? AND registration=?))
+                     AND transfer_started_at IS NOT NULL
+                     AND (outcome IS NULL OR outcome='CHECK_DESTINATION'))""",
+                (attempt, str(archived.destination), attempt, *row),
+            )
+            if inserted.rowcount != 1:
+                raise ValueError("Conferir pendências e transferências")
+            self._db.execute(
+                "UPDATE transfers SET outcome='SUPERSEDED' WHERE attempt_id=?",
+                (archived.attempt,),
+            )
+            self._db.execute("DELETE FROM completed WHERE sha256=?", (row["sha256"],))
+            self._db.execute("INSERT INTO completed VALUES (?,?,?)", tuple(row))
+
+    def conflict(self, attempt: int, manual: bool) -> str | Archived | None:
         row = self._db.execute(
             "SELECT * FROM attempts WHERE id=?", (attempt,)
         ).fetchone()
         if self.has_completed(row["sha256"]):
-            return DUPLICATE
+            return self._archived(attempt) or DUPLICATE
         if self.hashes_for(row["medical_record"], row["registration"]):
             return PAIR_CONFLICT
         if not manual:

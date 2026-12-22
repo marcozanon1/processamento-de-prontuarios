@@ -271,3 +271,84 @@ def test_unverified_destination_never_marks_completion(tmp_path: Path) -> None:
         assert len(store.issues()) == 1
         assert not store.hashes_for("123", "45")
         assert target.exists()
+
+
+@pytest.mark.parametrize("change", ["source", "archive", "missing"])
+def test_replacement_rechecks_files(tmp_path: Path, change: str) -> None:
+    original = sample(tmp_path, "internal")
+    content = original.read_bytes()
+    destination = destination_path(INTERNAL, tmp_path)
+
+    def approve(index: int) -> bool:
+        assert index == 0
+        if change == "missing":
+            destination.rename(tmp_path / "offline.pdf")
+        else:
+            (original if change == "source" else destination).write_bytes(b"changed")
+        return True
+
+    with open_store(tmp_path / "db") as store:
+        processor(store).run([original], tmp_path)
+        original.write_bytes(content)
+        processor(store).run([original], tmp_path, confirm_replace=approve)
+        assert [r["outcome"] for r in store.history()] == ["MOVED", None]
+        assert len(store.issues()) == 1
+        assert store.has_completed(store.history()[0]["sha256"])
+
+
+def test_no_replacement_for_batch_duplicates_or_pair_conflict(tmp_path: Path) -> None:
+    path = sample(tmp_path, "internal")
+    other = sample(tmp_path, "other")
+    copy = tmp_path / "copy.pdf"
+    copy.write_bytes(path.read_bytes())
+
+    def unexpected(index: int) -> bool:
+        raise AssertionError("Unexpected replacement")
+
+    with open_store(tmp_path / "db") as store:
+        processor(store).run([path], tmp_path)
+        path.write_bytes(copy.read_bytes())
+        processor(store).run([path, copy], tmp_path, confirm_replace=unexpected)
+        processor(store).run([other], tmp_path, confirm_replace=unexpected)
+        assert [i["reason"] for i in store.issues()] == [
+            DUPLICATE,
+            DUPLICATE,
+            PAIR_CONFLICT,
+        ]
+
+
+def test_replacement_rollback_and_retry(tmp_path: Path) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    from prontuarios.application.reports import ReportFilter
+
+    path = sample(tmp_path, "internal")
+    content = path.read_bytes()
+    db = tmp_path / "db"
+    with open_store(db) as store, closing(sqlite3.connect(db)) as admin:
+        processor(store).run([path], tmp_path)
+        path.write_bytes(content)
+        admin.executescript("""
+            CREATE TRIGGER fail_completion BEFORE INSERT ON completed
+            BEGIN SELECT RAISE(ABORT, 'synthetic'); END;
+        """)
+        with pytest.raises(sqlite3.IntegrityError):
+            processor(store).run([path], tmp_path, confirm_replace=lambda _: True)
+        assert [r["outcome"] for r in store.history()] == ["MOVED", None]
+        assert store.has_completed(store.history()[0]["sha256"])
+        assert len(store.issues()) == 1
+        admin.execute("DROP TRIGGER fail_completion")
+        updated = replace(DATA, operator=Reading("BIA", 99))
+        for _ in range(2):
+            BatchProcessor(store, FakeSource(), read_pdf, lambda *_: updated).run(
+                [path], tmp_path, confirm_replace=lambda _: True
+            )
+        report = store.productivity(ReportFilter())
+        assert report.total.documents == 1 and report.rows[0].name == "BIA"
+        assert [r["outcome"] for r in store.history()] == [
+            "SUPERSEDED",
+            None,
+            "SUPERSEDED",
+            "REPLACED",
+        ]

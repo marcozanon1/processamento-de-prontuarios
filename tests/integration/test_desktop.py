@@ -118,6 +118,16 @@ def test_background_preview(tmp_path: Path) -> None:
         window.close()
 
 
+def check_navigation(window: MainWindow) -> None:
+    for index in (1, 2, 3, 4, 5, 0):
+        window.group.button(index).click()
+        assert window.pages.currentIndex() == index
+    assert not window.retry.isEnabled()
+    assert not window.recheck.isEnabled()
+    assert not window.backups.recover.isEnabled()
+    assert not window.process.isEnabled()
+
+
 @pytest.mark.parametrize("resume", [True, False])
 def test_stop_after_current(tmp_path: Path, resume: bool) -> None:
     started = Event()
@@ -135,6 +145,7 @@ def test_stop_after_current(tmp_path: Path, resume: bool) -> None:
         window = MainWindow(store)
         window.start_preview([tmp_path / "a.pdf", tmp_path / "b.pdf"])
         wait_for(started.is_set)
+        check_navigation(window)
         window.stop.click()
         release.set()
         wait_for(lambda: not window.resume.isHidden())
@@ -268,7 +279,12 @@ def test_full_batch_then_correct_after_restart(tmp_path: Path) -> None:
             window.registration.setText("002")
             extract.return_value = good
             window.retry.click()
+            assert window.pages.currentIndex() == 1
+            assert window.pending_summary.text() == "Revalidando PDF…"
             wait_for(lambda: window.batch is None)
+            assert window.pages.currentIndex() == 1
+            assert window.pending_summary.text() == "Movido"
+            assert window.pending_progress.value() == window.pending_progress.maximum()
             assert extract.call_args.kwargs["manual_template"] == TEMPLATES[2]
             find.assert_called_once_with("001", "002")
             assert not pdf.path.exists()
@@ -323,12 +339,25 @@ def test_resume_batch_preserves_pair_comparison(tmp_path: Path) -> None:
         wait_for(lambda: window.preview is None)
         window.process.click()
         wait_for(started.is_set)
+        check_navigation(window)
         window.stop.click()
         release.set()
         wait_for(lambda: not window.resume.isHidden())
         assert lookup.call_count == 1
+        assert window.pending_progress.value() == window.progress.value() == 1
+        assert "Lote pausado" in window.pending_summary.text()
+        check_navigation(window)
+        window.group.button(4).click()
+        window.name.setText("TESTE")
+        window.add_operator()
+        window.operators.selectRow(0)
+        assert not window.remove_operator.isEnabled()
+        window.group.button(0).click()
         window.resume.click()
+        window.group.button(5).click()
         wait_for(lambda: window.batch is None)
+        assert window.pages.currentIndex() == 5
+        assert window.recheck.isEnabled() and window.backups.recover.isEnabled()
         assert lookup.call_count == extract.call_count == 2
         for index, path in enumerate(paths):
             status = window.results.item(index, 1)
@@ -709,3 +738,85 @@ def test_delete_selected_operator(tmp_path: Path) -> None:
         window.close()
     with open_store(path) as store:
         assert [row["id"] for row in store.operators()] == [first]
+
+
+@pytest.mark.parametrize("accept", [True, False])
+def test_confirm_archived_pdf(tmp_path: Path, accept: bool) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from prontuarios.application.lookup import Encounter
+    from prontuarios.application.reports import ReportFilter
+    from prontuarios.domain.dates import ClinicalRecord, RecordType
+
+    pdf = make_pdf(tmp_path / "teste.pdf")
+    content = pdf.path.read_bytes()
+    data = Extraction(
+        TEMPLATES[0], Reading("1", 99), Reading("2", 99), Reading("TESTE", 99)
+    )
+    encounter = Encounter(
+        "1",
+        "2",
+        "TESTE",
+        None,
+        "01",
+        "PLANO",
+        ClinicalRecord(RecordType.EXTERNAL, visit_date=date(2024, 2, 1)),
+    )
+    yes, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
+    with (
+        open_store(tmp_path / "db") as store,
+        patch.object(FirebirdSource, "find", return_value=[encounter]),
+        patch("prontuarios.presentation.jobs.extract", return_value=data),
+        patch.object(
+            QMessageBox, "question", side_effect=[yes, yes, yes if accept else no]
+        ) as ask,
+    ):
+        store.configure(tmp_path / "destination", None)
+        window = MainWindow(store)
+        window.source = FirebirdSource("fake", "test", "fake", "UTF8", legacy=True)
+        for path in (pdf.path, tmp_path / "copia.pdf"):
+            path.write_bytes(content)
+            window.start_preview([path])
+            wait_for(lambda: window.preview is None)
+            window.process.click()
+            wait_for(lambda: window.batch is None)
+        assert ask.call_count == 3
+        assert ask.call_args.args[-1] == no
+        old, new = store.history()
+        assert old["outcome"] == ("SUPERSEDED" if accept else "MOVED")
+        assert new["outcome"] == ("REPLACED" if accept else None)
+        assert len(store.issues()) == (0 if accept else 1)
+        assert store.productivity(ReportFilter()).total.documents == 1
+        assert store.has_completed(pdf.sha256)
+        assert Path(old["destination"]).read_bytes() == content
+        assert path.read_bytes() == content
+        assert window.replaced == int(accept)
+        window.close()
+
+
+def test_pending_table_groups_reasons_by_attempt(tmp_path: Path) -> None:
+    with open_store(tmp_path / "local.sqlite") as store:
+        batch = store.start_batch()
+        for index in range(6):
+            store.save_attempt(
+                batch,
+                make_pdf(tmp_path / f"{index}.pdf"),
+                date.today(),
+                Extraction(TEMPLATES[0], Reading(str(index), 90)),
+            )
+        window = MainWindow(store)
+        window.group.button(1).click()
+        window.show()
+        QTest.qWait(50)
+        table = window.pending
+        assert table.columnCount() == 2 and table.rowCount() == 6
+        assert table.height() > 128
+        for column, name in enumerate(("Arquivo", "Motivo")):
+            header = table.horizontalHeaderItem(column)
+            assert header and header.text() == name
+        reason = table.item(2, 1)
+        assert reason and reason.text() == "registro · digitalizador"
+        table.selectRow(2)
+        wait_for(lambda: window.original is None)
+        assert window.record.text() == "2" and window.document.pageCount() == 1
+        window.close()

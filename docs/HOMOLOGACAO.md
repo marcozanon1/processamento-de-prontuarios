@@ -26,6 +26,9 @@ Registre versão e SHA-256 do instalador, edição e compilação do Windows, ve
 
 1. Prepare os quatro layouts com ambas as posições de Radiologia, internos e externos, nome ausente, cópia idêntica, PDFs distintos com mesmo par e arquivo ilegível. Anote totais, páginas, hashes e datas clínicas distintas das de criação.
 2. Confira prévia, OCR com novos documentos, criação na rede e progresso. Na prévia e no lote, use Interromper e Continuar. Confira o progresso e a ausência de repetições. Teste também Encerrar durante a pausa. Corrija digitalizador, modelo e identificadores com o PDF visível. Revalide. Confira nome lido, tipo pelo Firebird, destino pela data clínica e revisão de ambiguidades. Erros e duplicados permanecem na origem.
+   - Navegue pelas seis telas durante a prévia, a pausa e o lote. Confira se o término mantém a tela selecionada e libera as ações de revisão.
+   - Em Pendências, ajuste a divisória e confira Arquivo, Motivo e progresso. Revalide um documento e confirme que o resultado aparece sem mudar de tela.
+   - Reprocesse uma cópia idêntica de um PDF arquivado. Confira a recusa e a confirmação, a preservação dos arquivos e a contagem única na produtividade.
 3. Confira persistência de destino e retenção. Teste cadastro, cancelamento e exclusão entre homônimos. Preserve histórico e produtividade.
 4. Na unidade mapeada, teste limites de caminho, sincronização e publicação exclusiva. Compare SHA-256 antes da remoção. Repita com destino ocupado por outro arquivo e com dois publicadores concorrentes. Preserve o primeiro publicado e a origem em conflito.
 5. Interrompa o acesso em ensaios separados durante a cópia, após publicação e antes da remoção. Reabra sem rede, restabeleça e confira. Só aceite conclusão com verificação gravada, destino íntegro e origem ausente em pasta acessível. Mantenha cópias incertas pendentes.

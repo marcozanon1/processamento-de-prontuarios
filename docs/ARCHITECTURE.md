@@ -48,6 +48,8 @@ SQLite e compartilhamento não formam uma transação única. `destination_path`
 4. Releia o destino e grave a verificação local. Antes de remover a origem, reconfira hash, identidade, tamanho e modificação. Falha na confirmação impede remoção. Não há bloqueio contra alterações externas.
 5. Grave `MOVED` e hash único em `completed` atomicamente. Publicação incerta, falha de verificação final ou remoção recusada gera `CHECK_DESTINATION`. Não desfaça a publicação.
 
+Para D9, após confirmação e nova conferência dos hashes de origem e destino, substitua a linha em `completed`, marque a tentativa anterior como `SUPERSEDED` e a atual como `REPLACED` na mesma transação. Preserve o destino verificado. Não execute transferência física.
+
 Na abertura, antes do lote ou por comando, reconcilie operações incompletas e `CHECK_DESTINATION` sem excluir arquivos.
 
 | Evidência | Ação |
@@ -62,7 +64,7 @@ Na abertura, antes do lote ou por comando, reconcilie operações incompletas e 
 - Busque candidatos com LIKE parametrizado. Prefixos podem incluir homônimos ou outros nomes. Corrija apenas IDs conferidos. Atualize vínculo e resolva só a pendência de digitalizador na mesma transação. Preserve `ocr_operator`.
 - Exclua pelo ID selecionado. Remova cadastros sem uso e desative os vinculados. Ofereça só ativos para novas correções. Permita manter vínculos anteriores em pendências. A visão `history` inclui inativos.
 - Prévia D5 considera tentativas anteriores à referência menos o prazo em dias. Não execute limpeza.
-- Produtividade filtra `MOVED` por `history.reporting_date` e agrupa pelo nome exato corrigido. Só a consulta mais recente atualiza a tela. Exporte o resultado imutável exibido em thread sem SQLite. Gere PDF A4 paginado em memória com Qt e grave exclusivamente em local protegido.
+- Produtividade filtra `MOVED` e `REPLACED` por `history.reporting_date` e agrupa pelo nome exato corrigido. Só a consulta mais recente atualiza a tela. Exporte o resultado imutável exibido em thread sem SQLite. Gere PDF A4 paginado em memória com Qt e grave exclusivamente em local protegido.
 
 ## Backup e restauração
 

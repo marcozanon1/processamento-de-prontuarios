@@ -59,7 +59,13 @@ Um lote é o conjunto de PDFs que você seleciona de uma vez. Para o primeiro te
 
 O programa consulta o atendimento para definir se o documento é interno ou externo. Ele organiza as pastas por tipo, ano e mês da internação ou do atendimento. Por exemplo, um atendimento externo de 9 de abril de 2025 fica em `externo\2025\4` dentro da pasta de destino.
 
+Em **Pendências**, a lista mostra **Arquivo** e **Motivo**. Arraste a divisória abaixo da lista para ajustar o espaço do PDF. Acompanhe o progresso ao lado da lista. Ao usar **Revalidar e mover**, o resultado aparece nessa mesma tela.
+
+Durante a prévia e o processamento, você pode usar o menu lateral sem interromper o lote. Para editar pendências, conferir transferências ou restaurar o banco, aguarde o término da operação. Mudanças na conexão ou na pasta de destino não afetam o lote em execução.
+
 Na prévia ou no processamento, clique em **Interromper** e aguarde o fim do documento atual. Clique em **Continuar** para retomar do ponto em que parou ou em **Encerrar** para finalizar a operação. A pausa vale apenas enquanto o aplicativo estiver aberto.
+
+Se o PDF já estiver arquivado, confirme a substituição do registro apenas se quiser usar os dados da nova leitura na produtividade. **Sim** mantém os arquivos na origem e no destino e substitui a conclusão no banco local. **Não** mantém a conclusão anterior e encaminha a nova tentativa para revisão.
 
 ### Revisar pendências
 

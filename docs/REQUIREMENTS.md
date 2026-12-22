@@ -16,7 +16,7 @@ Aplicativo local em Python e PySide6 para uma estação Windows, sem autenticaç
 | RF02 | Detectar layout, permitir seleção manual e aplicar Tesseract com modelos independentes, preferencialmente relativos. Tratar rotação, inclinação, ruído e baixa qualidade. Ler prontuário e registro na primeira página, digitalizador na última e contar todas. |
 | RF03 | Consultar Firebird somente leitura por prontuário e registro parametrizados. Obter nome, CPF, identificadores, convênio, tipo e data clínica. Só o banco determina tipo e data de cada documento. Aceitar baixa confiança se confirmar o par no mesmo atendimento. |
 | RF04 | Persistir a raiz configurada, criar pastas na unidade mapeada e preservar os bytes originais. Nunca sobrescrever. Remover a origem só após verificação do destino, confirmação local e reconferência da origem. |
-| RF05 | Automatizar itens válidos. Exibir extração, resultados, estado e progresso sem bloquear a interface. Isolar erros e permitir pausar após o item atual, continuar na mesma sessão ou encerrar. |
+| RF05 | Automatizar itens válidos. Exibir extração, resultados, estado e progresso sem bloquear a navegação entre telas. Isolar erros e permitir pausar após o item atual, continuar na mesma sessão ou encerrar. |
 | RF06 | Persistir pendências entre sessões, manter arquivos na origem e exibir o PDF ao lado dos campos editáveis. |
 | RF07 | Cadastrar digitalizadores manualmente. Preservar o nome lido com qualquer confiança e corrigir o vínculo no SQLite. Usar a criação do arquivo de origem como data de digitalização. Se indisponível, registrar a substituição pela data de processamento. |
 | RF08 | Detectar igualdade binária por SHA-256. Não recontar, excluir ou substituir duplicados automaticamente. Aplicar D4 aos conflitos de par. |
@@ -31,6 +31,7 @@ Aplicativo local em Python e PySide6 para uma estação Windows, sem autenticaç
 - **D2** — Hospital com Firebird 2.0.5. FDB para 2.x desde 2.0.5, firebird-driver para 3+. Seleção explícita sem repetir login com outro driver. Revisar retorno ausente, múltiplo ou inconsistente.
 - **D3** — Aplicar o padrão abaixo. Preservar a origem em colisão, origem igual ao destino ou nome acima de 255 unidades UTF-16. Nunca truncar.
 - **D4** — Comparar o lote antes de mover. PDFs distintos com o mesmo par ficam na origem para revisão. Se um já estiver arquivado, preservá-lo e revisar o novo.
+- **D9** — Para PDF idêntico já arquivado com o mesmo par validado, pedir confirmação individual antes de substituir a conclusão no SQLite. Preservar o histórico de tentativas e ambos os arquivos. Contar só a nova conclusão. Recusa mantém a anterior e deixa a nova tentativa em revisão.
 - **D6** — Permitir corrigir modelo, prontuário, registro e digitalizador. Para reprocessar, conferir o hash e revalidar o par no Firebird.
 - **D7** — Pasta de backup configurável. Criptografar com chave local sem pedir senha. Cópias antigas exigem a senha original. Guardar cópia protegida da chave separadamente.
 - **D8** — Conferir transferências interrompidas na abertura e antes do lote. Só concluir com verificação registrada, destino íntegro e origem ausente em pasta acessível. Em dúvida, preservar cópias para conferência.
