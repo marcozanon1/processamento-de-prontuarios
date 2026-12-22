@@ -1,28 +1,31 @@
 # Arquitetura do SAME digital
 
-Monólito modular em Python, uma estação e um processo local. `main.py` compõe os adaptadores, inicia Qt e abre o SQLite em `AppLocalDataLocation`. Preserve o identificador interno `Prontuarios` para manter histórico e atualização.
+O código fica em [src/prontuarios](../src/prontuarios/). [main.py](../src/prontuarios/main.py) inicia o Qt, bloqueia uma segunda instância com `QLockFile` e abre o SQLite em `AppLocalDataLocation`. Preserve o nome interno `Prontuarios` para manter o acesso aos dados existentes.
 
-## Limites dos módulos
+## Onde alterar
 
-| Módulo | Responsabilidade | Dependências internas |
+| Módulo | Responsabilidade | Testes principais |
 | --- | --- | --- |
-| domain | Regras, validações, datas, nomes e conflitos | Nenhuma |
-| application | Casos de uso e contratos externos | domain |
-| infrastructure | PDF, OCR, Firebird, arquivos, SQLite, exportação e backup | application e domain |
-| presentation | Interface PySide6, comandos e progresso, sem SQL ou classificação | application e tipos de domain |
+| [domain](../src/prontuarios/domain/) | Datas clínicas, campos de OCR e regiões em `templates.py` | [Datas](../tests/unit/test_processing.py) e [OCR](../tests/unit/test_ocr.py) |
+| [application](../src/prontuarios/application/) | Lotes, contratos, validação de atendimento, nomes e caminhos | [Lote e revisão](../tests/integration/test_batch.py) |
+| [infrastructure](../src/prontuarios/infrastructure/) | PDFium, Tesseract, Firebird, SQLite, arquivos, exportação e backups | [Integração](../tests/integration/) e [PDF](../tests/unit/test_pdf.py) |
+| [presentation](../src/prontuarios/presentation/) | Telas e tarefas Qt. Usa casos de uso e adaptadores, sem SQL ou classificação clínica na interface | [Interface](../tests/integration/test_desktop.py) |
+| [installer](../installer/) | Distribuição Windows, manifesto, inicialização e instalação | [Instalador](../tests/unit/test_installer.py) |
 
-Mantenha o núcleo testável em memória sem Qt, drivers ou Tesseract. Evite ciclos. Use tipos explícitos e identificadores em inglês. Execute OCR, consultas e transferências fora da thread gráfica. Uma conexão SQLite por thread, transações curtas sem OCR ou rede. Comunique progresso por sinais.
+O domínio usa a biblioteca padrão. A aplicação depende do domínio. Mantenha ambos independentes de Qt, drivers e executáveis externos. As tarefas em segundo plano usam sinais para comunicar progresso, uma conexão SQLite por thread e transações curtas sem OCR ou rede.
 
 ## Lote e revisão
 
 1. **Prévia** — Descubra entradas, leia PDFs e execute OCR em QThread sem consultar o hospital, gravar lote ou mover arquivos. Retenha campos e hash, descarte imagens. Trocar modelo invalida a leitura.
-2. **Preparação** — `BatchProcessor` confere o hash, consulta o atendimento e registra cada tentativa, inclusive a espera por transferência. Compare hashes, pares e caminhos com o lote e as conclusões anteriores antes de mover. Aplique [D4](REQUIREMENTS.md).
+2. **Preparação** — `BatchProcessor` confere o hash, consulta o atendimento e registra cada tentativa, inclusive a espera por transferência. Compare hashes e pares no lote e com o histórico antes de mover. Confira colisões no destino ao publicar. Aplique [D4](REQUIREMENTS.md).
 3. **Transferência** — Releia cada PDF elegível e confira o hash. Processe sequencialmente, isolando erros e atendendo à parada entre itens de cada fase. Itens não iniciados permanecem na origem.
-4. **Revisão** — Qt PDF exibe os mesmos bytes conferidos contra a tentativa anterior. Reprocessar aplica correções e repete a consulta. Grave nova tentativa e baixa das pendências anteriores na mesma transação. Preserve o histórico e registre novas falhas. Revisar um item isolado não permite repetir hash ou par concluído.
+4. **Revisão** — Qt PDF exibe os mesmos bytes conferidos contra a tentativa anterior. Reprocessar aplica correções e repete a consulta. Grave nova tentativa e baixa das pendências anteriores na mesma transação. Preserve o histórico e registre novas falhas. A única substituição de conclusão permitida segue D9.
+
+A prévia e o lote usam `PausableJob` em [jobs.py](../src/prontuarios/presentation/jobs.py). A pausa aguarda o fim do item e preserva o estado em memória até continuar ou encerrar. A navegação permanece disponível. A revisão na tela de Pendências acompanha o progresso sem mudar de tela.
 
 ## PDF e OCR
 
-- Use os mesmos bytes para SHA-256 e renderização RGB pelo PDFium (escala 2). Reutilize a imagem se houver só uma página. Corrija apenas imagens de trabalho.
+- A busca recursiva ignora links simbólicos e junções encontrados nas subpastas. Use os mesmos bytes para SHA-256 e renderização RGB pelo PDFium (escala 2). Reutilize a imagem se houver só uma página. Corrija apenas imagens de trabalho.
 - NumPy e OpenCV filtram ruído, binarizam por Otsu e estimam inclinação até 5°. Teste quatro orientações e duas escalas pelo título. A última página tem título próprio. Recortes relativos à página alinhada.
 - Tesseract recebe PNG pela entrada padrão e devolve TSV em português sem gravar recortes. Preserve texto e menor confiança por campo. Não exponha a saída em erros. `review_fields` vazio ainda exige validação no Firebird.
 - Os quatro modelos compartilham o cabeçalho. Radiologia alternativa exige título do centro de diagnóstico e rótulos nas posições alternativas. Na seleção manual, confira os rótulos diretamente. Para números compactos, isole a linha, separe o rótulo e amplie. Se a leitura falhar, repita em tons originais.
@@ -61,7 +64,7 @@ Na abertura, antes do lote ou por comando, reconcilie operações incompletas e 
 ## SQLite e produtividade
 
 - `open_store` habilita chaves estrangeiras e sincronização FULL. Banco novo com esquema 2 e permissão 0600 em POSIX. Migração transacional de 1 para 2 adiciona `operators.active` inicialmente ativo. Aplicativos anteriores não abrem o esquema 2. Não armazene PDFs, imagens ou credenciais.
-- Busque candidatos com LIKE parametrizado. Prefixos podem incluir homônimos ou outros nomes. Corrija apenas IDs conferidos. Atualize vínculo e resolva só a pendência de digitalizador na mesma transação. Preserve `ocr_operator`.
+- Corrija pelo ID selecionado para distinguir homônimos. Atualize vínculo e resolva só a pendência de digitalizador na mesma transação. Preserve `ocr_operator`.
 - Exclua pelo ID selecionado. Remova cadastros sem uso e desative os vinculados. Ofereça só ativos para novas correções. Permita manter vínculos anteriores em pendências. A visão `history` inclui inativos.
 - Prévia D5 considera tentativas anteriores à referência menos o prazo em dias. Não execute limpeza.
 - Produtividade filtra `MOVED` e `REPLACED` por `history.reporting_date` e agrupa pelo nome exato corrigido. Só a consulta mais recente atualiza a tela. Exporte o resultado imutável exibido em thread sem SQLite. Gere PDF A4 paginado em memória com Qt e grave exclusivamente em local protegido.
@@ -72,10 +75,10 @@ Na abertura, antes do lote ou por comando, reconcilie operações incompletas e 
 - O catálogo independente `historico.backups.sqlite` guarda agendamento, pasta, data, nome e SHA-256 das cópias automáticas verificadas. A restauração não o reverte. Remova apenas excedentes registrados conforme RF11 com nome automático e hash correspondente. Divergência interrompe a rotação. Sem catálogo não há rotação das cópias antigas.
 - Arquivo AES-256-GCM em blocos, cabeçalho autenticado, sal aleatório de 16 bytes, nonce de 12 e etiqueta de 16. Formato 2 usa chave aleatória de 32 bytes em `same-backup.key` junto ao banco, gerada na primeira criação. Derive por cópia com HMAC-SHA-256 sobre o sal. Nunca gere chave substituta para leitura. Formato 1 usa senha original e Argon2id (64 MiB, três iterações, quatro vias).
 - Crie sem sobrescrever, sincronize e releia. Decifre em temporário restrito no volume protegido. Autentique antes de validar esquema 1 ou 2 contra sua definição, configurações, integridade e chaves estrangeiras. Na criação, compare SHA-256 com o instantâneo. Interrupções podem deixar arquivos incompletos.
-- `QLockFile` limita a uma instância por pasta. Encerre operações e conexões. Reserve espaço para candidato, verificações e cópia anterior. Valide o candidato, bloqueie a troca se houver auxiliares SQLite pendentes, crie e verifique backup criptografado do banco atual. Substitua com `os.replace`, reabra e reconcilie. Não altere PDFs.
+- Encerre operações e conexões. Reserve espaço para candidato, verificações e cópia anterior. Valide o candidato, bloqueie a troca se houver auxiliares SQLite pendentes, crie e verifique backup criptografado do banco atual. Substitua com `os.replace`, reabra e reconcilie. Não altere PDFs.
 
 ## Distribuição Windows x64
 
 NSIS por usuário com pasta selecionável, sugerindo a última instalação registrada em `InstallLocation` ou o padrão `%LOCALAPPDATA%\Programs\Prontuarios`, separado dos dados. Python incorporado com busca limitada por `python314._pth`. Montagem limpa, sem arquivos locais, com avisos de licença, inventário e SHA-256. Instalação offline sem serviços ou alteração do PATH.
 
-`iniciar.py` aponta para Tesseract, modelo português e a mesma `fbclient.dll` nos dois drivers. Inclua plugin legado 2.x sem alterar autenticação padrão ou servidor. Exclua servidor, motor embarcado e bases de exemplo. A autoverificação carrega ambas as APIs sem conexão. Para compilar e validar, siga [Homologação](HOMOLOGACAO.md).
+O pacote inclui o logotipo de `src/prontuarios/presentation/logo.png` e o ícone `installer/same.ico`. `iniciar.py` aponta para Tesseract, modelo português e a mesma `fbclient.dll` nos dois drivers. Inclua plugin legado 2.x sem alterar autenticação padrão ou servidor. Exclua servidor, motor embarcado e bases de exemplo. A autoverificação carrega ambas as APIs sem conexão. Para compilar e validar, siga [Homologação](HOMOLOGACAO.md).

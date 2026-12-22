@@ -12,29 +12,29 @@ Aplicativo local em Python e PySide6 para uma estação Windows, sem autenticaç
 
 | ID | Comportamento |
 | --- | --- |
-| RF01 | Selecionar PDFs ou pasta recursiva, inclusive nomes já padronizados. Prever lotes mistos de cerca de 1 a 100 PDFs A4 digitalizados sem texto pesquisável. |
-| RF02 | Detectar layout, permitir seleção manual e aplicar Tesseract com modelos independentes, preferencialmente relativos. Tratar rotação, inclinação, ruído e baixa qualidade. Ler prontuário e registro na primeira página, digitalizador na última e contar todas. |
+| RF01 | Selecionar PDFs ou pasta recursiva, inclusive nomes já padronizados. Aceitar lotes mistos de cerca de 1 a 100 PDFs A4 digitalizados sem texto pesquisável. |
+| RF02 | Detectar layout, permitir seleção manual e aplicar Tesseract com modelos independentes com regiões relativas à página. Tratar rotação, inclinação, ruído e baixa qualidade. Ler prontuário e registro na primeira página, digitalizador na última e contar todas. |
 | RF03 | Consultar Firebird somente leitura por prontuário e registro parametrizados. Obter nome, CPF, identificadores, convênio, tipo e data clínica. Só o banco determina tipo e data de cada documento. Aceitar baixa confiança se confirmar o par no mesmo atendimento. |
 | RF04 | Persistir a raiz configurada, criar pastas na unidade mapeada e preservar os bytes originais. Nunca sobrescrever. Remover a origem só após verificação do destino, confirmação local e reconferência da origem. |
 | RF05 | Automatizar itens válidos. Exibir extração, resultados, estado e progresso sem bloquear a navegação entre telas. Isolar erros e permitir pausar após o item atual, continuar na mesma sessão ou encerrar. |
-| RF06 | Persistir pendências entre sessões, manter arquivos na origem e exibir o PDF ao lado dos campos editáveis. |
+| RF06 | Persistir pendências entre sessões e manter arquivos na origem. Agrupar motivos por tentativa. Exibir o PDF junto aos campos editáveis e mostrar o resultado da revalidação na mesma tela. |
 | RF07 | Cadastrar digitalizadores manualmente. Preservar o nome lido com qualquer confiança e corrigir o vínculo no SQLite. Usar a criação do arquivo de origem como data de digitalização. Se indisponível, registrar a substituição pela data de processamento. |
-| RF08 | Detectar igualdade binária por SHA-256. Não recontar, excluir ou substituir duplicados automaticamente. Aplicar D4 aos conflitos de par. |
-| RF09 | Persistir em SQLite o histórico por tentativa, dados necessários do paciente, lotes, digitalizadores, páginas, datas de digitalização e processamento, substituições, hashes, pendências, erros e configurações não sigilosas. Retenção conforme D5. |
+| RF08 | Detectar igualdade binária por SHA-256. Não recontar, excluir ou substituir duplicados automaticamente. Aplicar D4 aos conflitos de par e D9 à substituição confirmada da conclusão. |
+| RF09 | Persistir em SQLite o histórico por tentativa, dados necessários do paciente, lotes, digitalizadores, páginas, datas de digitalização e processamento, substituições, hashes, pendências, erros e configurações não sigilosas. Exibir o paciente ao lado do arquivo no Histórico e manter o lote apenas no banco. Retenção conforme D5. |
 | RF10 | Contar cada conclusão uma vez. Totalizar prontuários e páginas por digitalizador e prontuários por tipo. Filtrar por tipo e período inclusivo usando RF07. Exportar em PDF. |
 | RF11 | Backup manual e diário opcional com o aplicativo aberto. Reter os 30 últimos automáticos por pasta e preservar manuais e anteriores à restauração. Verificar integridade e salvar a versão atual antes da troca. |
-| RF12 | Telas de Processamento, Pendências, Histórico, Relatórios, Digitalizadores e Configurações. Permitir exclusão confirmada do cadastro preservando histórico e produtividade. Testar e salvar conexão validada por conta Windows. Configurar destino, retenção e backups com botão de instruções. |
+| RF12 | Telas de Processamento, Pendências, Histórico, Relatórios, Digitalizadores e Configurações. Na exclusão confirmada de um digitalizador, desativar cadastros vinculados e remover os demais pelo ID selecionado. Preservar histórico e produtividade. Testar e salvar conexão validada por conta Windows. Configurar destino, retenção e backups com botão de instruções. |
 
 ## Decisões e revisão
 
 - **D1** — Internação, Radiologia (duas posições dos campos), Hemodinâmica e Ambulatorial. O OCR de prontuário e registro aceita apenas dígitos de 0 a 9 e preserva zeros iniciais. Pontuações informativas. Revisar layout incerto, identificadores ausentes ou inválidos e digitalizador ausente.
 - **D2** — Hospital com Firebird 2.0.5. FDB para 2.x desde 2.0.5, firebird-driver para 3+. Seleção explícita sem repetir login com outro driver. Revisar retorno ausente, múltiplo ou inconsistente.
-- **D3** — Aplicar o padrão abaixo. Preservar a origem em colisão, origem igual ao destino ou nome acima de 255 unidades UTF-16. Nunca truncar.
-- **D4** — Comparar o lote antes de mover. PDFs distintos com o mesmo par ficam na origem para revisão. Se um já estiver arquivado, preservá-lo e revisar o novo.
-- **D9** — Para PDF idêntico já arquivado com o mesmo par validado, pedir confirmação individual antes de substituir a conclusão no SQLite. Preservar o histórico de tentativas e ambos os arquivos. Contar só a nova conclusão. Recusa mantém a anterior e deixa a nova tentativa em revisão.
+- **D3** — Aplicar o [padrão de nome e destino](#nome-e-destino). Preservar a origem em colisão, origem igual ao destino ou nome acima de 255 unidades UTF-16. Nunca truncar.
+- **D4** — Comparar o lote antes de mover. No mesmo lote, manter na origem para revisão tanto as cópias idênticas quanto os PDFs distintos com o mesmo par. Se um já estiver arquivado, preservá-lo e revisar o novo.
 - **D6** — Permitir corrigir modelo, prontuário, registro e digitalizador. Para reprocessar, conferir o hash e revalidar o par no Firebird.
 - **D7** — Pasta de backup configurável. Criptografar com chave local sem pedir senha. Cópias antigas exigem a senha original. Guardar cópia protegida da chave separadamente.
 - **D8** — Conferir transferências interrompidas na abertura e antes do lote. Só concluir com verificação registrada, destino íntegro e origem ausente em pasta acessível. Em dúvida, preservar cópias para conferência.
+- **D9** — Para PDF idêntico já arquivado com o mesmo par validado, pedir confirmação individual antes de substituir a conclusão no SQLite. Preservar o histórico de tentativas e ambos os arquivos. Contar só a nova conclusão. Recusa mantém a anterior e deixa a nova tentativa em revisão.
 
 ### Nome e destino
 
