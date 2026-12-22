@@ -1,4 +1,5 @@
 from pathlib import Path
+from threading import Event
 
 from PySide6.QtCore import QThread, Signal
 
@@ -73,7 +74,33 @@ class ConnectionTest(QThread):
             self.result.emit("")
 
 
-class Preview(QThread):
+class PausableJob(QThread):
+    paused = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._ready = Event()
+        self.cancelled = False
+        self._ready.set()
+
+    def pause(self) -> None:
+        self._ready.clear()
+
+    def resume(self) -> None:
+        self._ready.set()
+
+    def cancel(self) -> None:
+        self.cancelled = True
+        self.resume()
+
+    def checkpoint(self) -> bool:
+        if not self._ready.is_set():
+            self.paused.emit()
+            self._ready.wait()
+        return self.cancelled
+
+
+class Preview(PausableJob):
     total = Signal(int)
     item = Signal(object)
     failed = Signal()
@@ -90,12 +117,12 @@ class Preview(QThread):
         try:
             entries = []
             for entry in discover_pdfs(self.paths):
-                if self.isInterruptionRequested():
+                if self.checkpoint():
                     return
                 entries.append(entry)
             self.total.emit(len(entries))
             for entry in entries:
-                if self.isInterruptionRequested():
+                if self.checkpoint():
                     break
                 path = entry if isinstance(entry, Path) else entry.path
                 try:
@@ -151,7 +178,7 @@ class Original(QThread):
             self.content = data
 
 
-class BatchJob(QThread):
+class BatchJob(PausableJob):
     updated = Signal(object)
     failed = Signal()
 
@@ -201,7 +228,7 @@ class BatchJob(QThread):
                         template=self.template,
                         review=self.review,
                         expected=self.hashes,
-                        stop=self.isInterruptionRequested,
+                        stop=self.checkpoint,
                         notify=self.updated.emit,
                     )
         except Exception:

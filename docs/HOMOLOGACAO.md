@@ -17,14 +17,15 @@ Registre versão e SHA-256 do instalador, edição e compilação do Windows, ve
 ## Firebird e credenciais
 
 - [ ] Antes de informar credenciais, valide com a infraestrutura a proteção do tráfego legado. Use conta somente leitura e opção 2.x para servidor 2.0.5 com cliente 5.0.4. Se houver servidor 3+, repita com a opção correspondente.
-- [ ] Teste autenticação e ambas as consultas de atendimento. Confira transação de leitura, charset indicado pelo administrador, acentos, tipos, zeros iniciais e cardinalidade das junções, inclusive FCCTAEXT. O teste de conexão consulta só uma constante.
+- [ ] Teste autenticação e ambas as consultas de atendimento. Confira transação de leitura, charset indicado pelo administrador, acentos, tipos, zeros iniciais e cardinalidade das junções. O teste de conexão consulta só uma constante.
+- [ ] Para um atendimento externo fictício, confirme que a consulta exige matrícula em FCCTAEXT e retorna uma linha mesmo com várias contas da mesma matrícula. Dois atendimentos com o mesmo prontuário e registro devem seguir para revisão.
 - [ ] Após teste válido, reabra na mesma conta e processe sem redigitar a senha. Outra conta não deve recuperar a conexão. Confira ausência de credenciais nos backups.
 - [ ] Altere o banco e confirme exigência de senha. Após teste malsucedido, reabra e confira a configuração anterior. Use **Apagar conexão salva** e confirme banco, usuário e senha vazios após reabrir.
 
 ## Fluxo integrado
 
 1. Prepare os quatro layouts com ambas as posições de Radiologia, internos e externos, nome ausente, cópia idêntica, PDFs distintos com mesmo par e arquivo ilegível. Anote totais, páginas, hashes e datas clínicas distintas das de criação.
-2. Confira prévia, OCR com novos documentos, criação na rede e progresso. Pare e retome. Corrija digitalizador, modelo e identificadores com o PDF visível. Revalide. Confira nome lido, tipo pelo Firebird, destino pela data clínica e revisão de ambiguidades. Erros e duplicados permanecem na origem.
+2. Confira prévia, OCR com novos documentos, criação na rede e progresso. Na prévia e no lote, use Interromper e Continuar. Confira o progresso e a ausência de repetições. Teste também Encerrar durante a pausa. Corrija digitalizador, modelo e identificadores com o PDF visível. Revalide. Confira nome lido, tipo pelo Firebird, destino pela data clínica e revisão de ambiguidades. Erros e duplicados permanecem na origem.
 3. Confira persistência de destino e retenção. Teste cadastro, cancelamento e exclusão entre homônimos. Preserve histórico e produtividade.
 4. Na unidade mapeada, teste limites de caminho, sincronização e publicação exclusiva. Compare SHA-256 antes da remoção. Repita com destino ocupado por outro arquivo e com dois publicadores concorrentes. Preserve o primeiro publicado e a origem em conflito.
 5. Interrompa o acesso em ensaios separados durante a cópia, após publicação e antes da remoção. Reabra sem rede, restabeleça e confira. Só aceite conclusão com verificação gravada, destino íntegro e origem ausente em pasta acessível. Mantenha cópias incertas pendentes.

@@ -16,7 +16,7 @@ Aplicativo local em Python e PySide6 para uma estação Windows, sem autenticaç
 | RF02 | Detectar layout, permitir seleção manual e aplicar Tesseract com modelos independentes, preferencialmente relativos. Tratar rotação, inclinação, ruído e baixa qualidade. Ler prontuário e registro na primeira página, digitalizador na última e contar todas. |
 | RF03 | Consultar Firebird somente leitura por prontuário e registro parametrizados. Obter nome, CPF, identificadores, convênio, tipo e data clínica. Só o banco determina tipo e data de cada documento. Aceitar baixa confiança se confirmar o par no mesmo atendimento. |
 | RF04 | Persistir a raiz configurada, criar pastas na unidade mapeada e preservar os bytes originais. Nunca sobrescrever. Remover a origem só após verificação do destino, confirmação local e reconferência da origem. |
-| RF05 | Automatizar itens válidos. Exibir extração, resultados, estado e progresso sem bloquear a interface. Isolar erros e parar após o item atual. |
+| RF05 | Automatizar itens válidos. Exibir extração, resultados, estado e progresso sem bloquear a interface. Isolar erros e permitir pausar após o item atual, continuar na mesma sessão ou encerrar. |
 | RF06 | Persistir pendências entre sessões, manter arquivos na origem e exibir o PDF ao lado dos campos editáveis. |
 | RF07 | Cadastrar digitalizadores manualmente. Preservar o nome lido com qualquer confiança e corrigir o vínculo no SQLite. Usar a criação do arquivo de origem como data de digitalização. Se indisponível, registrar a substituição pela data de processamento. |
 | RF08 | Detectar igualdade binária por SHA-256. Não recontar, excluir ou substituir duplicados automaticamente. Aplicar D4 aos conflitos de par. |

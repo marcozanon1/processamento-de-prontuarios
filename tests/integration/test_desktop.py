@@ -118,7 +118,8 @@ def test_background_preview(tmp_path: Path) -> None:
         window.close()
 
 
-def test_stop_after_current(tmp_path: Path) -> None:
+@pytest.mark.parametrize("resume", [True, False])
+def test_stop_after_current(tmp_path: Path, resume: bool) -> None:
     started = Event()
     release = Event()
 
@@ -129,15 +130,24 @@ def test_stop_after_current(tmp_path: Path) -> None:
 
     with (
         open_store(tmp_path / "db.sqlite") as store,
-        patch.object(Preview, "inspect_pdf", side_effect=hold),
+        patch.object(Preview, "inspect_pdf", side_effect=hold) as inspect,
     ):
         window = MainWindow(store)
         window.start_preview([tmp_path / "a.pdf", tmp_path / "b.pdf"])
         wait_for(started.is_set)
         window.stop.click()
         release.set()
+        wait_for(lambda: not window.resume.isHidden())
+        assert window.results.rowCount() == window.progress.value() == 1
+        assert not window.process.isEnabled()
+        if resume:
+            window.resume.click()
+        else:
+            window.stop.click()
         wait_for(lambda: window.preview is None)
-        assert window.results.rowCount() == 1
+        assert window.resume.isHidden()
+        assert window.process.isEnabled() == resume
+        assert window.results.rowCount() == inspect.call_count == (2 if resume else 1)
         assert window.files.isEnabled()
         window.close()
 
@@ -266,6 +276,65 @@ def test_full_batch_then_correct_after_restart(tmp_path: Path) -> None:
             assert window.moved == 1
             assert len(list((root / "externo" / "2024" / "2").glob("*.pdf"))) == 1
             window.close()
+
+
+def test_resume_batch_preserves_pair_comparison(tmp_path: Path) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from prontuarios.application.batch import PAIR_CONFLICT
+    from prontuarios.application.lookup import Encounter
+    from prontuarios.domain.dates import ClinicalRecord, RecordType
+
+    paths = [make_pdf(tmp_path / name).path for name in ("a.pdf", "b.pdf")]
+    with paths[1].open("ab") as stream:
+        stream.write(b"\n% synthetic")
+    started, release = Event(), Event()
+    data = Extraction(
+        TEMPLATES[0], Reading("1", 99), Reading("2", 99), Reading("TESTE", 99)
+    )
+
+    def find(record: str, registration: str) -> list[Encounter]:
+        started.set()
+        release.wait(timeout=4)
+        return [
+            Encounter(
+                record,
+                registration,
+                "TESTE",
+                None,
+                "01",
+                "PLANO",
+                ClinicalRecord(RecordType.EXTERNAL, visit_date=date(2024, 2, 1)),
+            )
+        ]
+
+    with (
+        open_store(tmp_path / "local.sqlite") as store,
+        patch.object(FirebirdSource, "find", side_effect=find) as lookup,
+        patch("prontuarios.presentation.jobs.extract", return_value=data) as extract,
+        patch.object(
+            QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes
+        ),
+    ):
+        store.configure(tmp_path / "destination", None)
+        window = MainWindow(store)
+        window.source = FirebirdSource("fake", "test", "fake", "UTF8", legacy=True)
+        window.start_preview(paths)
+        wait_for(lambda: window.preview is None)
+        window.process.click()
+        wait_for(started.is_set)
+        window.stop.click()
+        release.set()
+        wait_for(lambda: not window.resume.isHidden())
+        assert lookup.call_count == 1
+        window.resume.click()
+        wait_for(lambda: window.batch is None)
+        assert lookup.call_count == extract.call_count == 2
+        for index, path in enumerate(paths):
+            status = window.results.item(index, 1)
+            assert status and status.text() == PAIR_CONFLICT
+            assert path.exists()
+        window.close()
 
 
 def test_preview_hash_prevents_moving_changed_file(tmp_path: Path) -> None:

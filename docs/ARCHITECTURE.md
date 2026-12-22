@@ -34,7 +34,7 @@ Mantenha o núcleo testável em memória sem Qt, drivers ou Tesseract. Evite cic
 
 - Preserve junções de RICADINT e RECADATE e parâmetros posicionais. Filtre pelo prontuário do atendimento e confira o do paciente. Mantenha os campos de RF03, inclusive código e nome do convênio. Use `CONV.nome` no arquivo.
 - Só `CA.tp_atendimento` define o tipo. Para I, `CA.data_hora_entrada` indica internação. Para E, atendimento. Tipo desconhecido ou data ausente invalida o resultado, sem data alternativa.
-- Leia até duas linhas por consulta. Múltiplas linhas exigem revisão, inclusive repetições de FCCTAEXT. Essa junção também pode omitir atendimentos sem matrícula. Falhas descartam resultados parciais. Diferencie entrada inválida, indisponibilidade, ausência, ambiguidade e inconsistência.
+- Leia até duas linhas por consulta. Na consulta externa, exija matrícula correspondente em FCCTAEXT com `EXISTS` para que várias contas não multipliquem o atendimento. Múltiplas linhas de atendimento exigem revisão, mesmo com campos idênticos. Falhas descartam resultados parciais. Diferencie entrada inválida, indisponibilidade, ausência, ambiguidade e inconsistência.
 - Teste em conexão própria com uma constante. Limpe o campo de senha ao iniciar. Traduza códigos GDS em mensagens fixas. Nunca registre exceção bruta, credenciais, parâmetros SQL, resultados, imagens, OCR ou caminhos pessoais.
 - Após sucesso no Windows, proteja os parâmetros com [DPAPI por usuário](https://learn.microsoft.com/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) e substitua atomicamente `firebird.dpapi` fora do SQLite e dos backups. Carregue sem rede. Reutilize a senha só se os demais campos coincidirem. Avise falhas sem detalhes técnicos. Fora do Windows, mantenha em memória.
 

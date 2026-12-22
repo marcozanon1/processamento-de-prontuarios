@@ -59,7 +59,7 @@ Um lote é o conjunto de PDFs que você seleciona de uma vez. Para o primeiro te
 
 O programa consulta o atendimento para definir se o documento é interno ou externo. Ele organiza as pastas por tipo, ano e mês da internação ou do atendimento. Por exemplo, um atendimento externo de 9 de abril de 2025 fica em `externo\2025\4` dentro da pasta de destino.
 
-Para parar, clique em **Interromper** e aguarde a conclusão do item atual. Confira **Histórico** e **Pendências** antes de selecionar novamente os arquivos que ainda não foram lidos.
+Na prévia ou no processamento, clique em **Interromper** e aguarde o fim do documento atual. Clique em **Continuar** para retomar do ponto em que parou ou em **Encerrar** para finalizar a operação. A pausa vale apenas enquanto o aplicativo estiver aberto.
 
 ### Revisar pendências
 

@@ -157,6 +157,12 @@ class MainWindow(QMainWindow):
         self.process.clicked.connect(self.process_selection)
         actions.addWidget(self.stop)
         actions.addWidget(self.process)
+        self.resume = button("Continuar", True)
+        self.resume.hide()
+        self.resume.clicked.connect(self._resume)
+        actions.addWidget(self.resume)
+        for selector in (self.files, self.folder):
+            selector.setStyleSheet("padding-left: 6px; padding-right: 6px;")
         area.addLayout(actions)
         self.template = QComboBox()
         self.template.addItem("Identificação automática")
@@ -246,7 +252,15 @@ class MainWindow(QMainWindow):
     def _busy(self, running: bool) -> None:
         for widget in (self.files, self.folder, self.template):
             widget.setEnabled(not running)
-        self.stop.setEnabled(running)
+        job = self.preview or self.batch
+        if running and job:
+            job.paused.connect(self._paused)
+        self.resume.hide()
+        self.process.show()
+        self.stop.setText("Interromper")
+        self.stop.setEnabled(
+            running and bool(self.preview or (self.batch and self.batch.entries))
+        )
         self.process.setEnabled(not running and bool(self.entries))
         for index in (1, 4, 5):
             self.group.button(index).setEnabled(not running)
@@ -275,25 +289,62 @@ class MainWindow(QMainWindow):
         )
 
     def interrupt(self) -> None:
-        if self.batch:
-            self.batch.requestInterruption()
+        job = self.preview or self.batch
+        if job:
+            if not self.resume.isHidden():
+                self._cancel()
+                return
             self.stop.setEnabled(False)
             self.summary.setText("Interrompendo após o documento atual…")
+            job.pause()
+
+    @Slot()
+    def _paused(self) -> None:
+        job = self.preview or self.batch
+        if not job or job.cancelled or self.sender() is not job:
+            return
+        self.stop.setText("Encerrar")
+        self.stop.setEnabled(True)
+        self.process.hide()
+        self.resume.show()
         if self.preview:
-            self.preview.requestInterruption()
+            text = (
+                f"{self.results.rowCount()} de {self.progress.maximum()} PDFs"
+                if self.progress.maximum()
+                else "Localizando PDFs"
+            )
+            self.summary.setText(f"Leitura pausada · {text}")
+        else:
+            self.summary.setText(
+                f"Lote pausado · Movidos {self.moved} de {len(job.entries)}"
+            )
+
+    def _resume(self) -> None:
+        job = self.preview or self.batch
+        if job:
+            self.resume.hide()
+            self.process.show()
+            self.stop.setText("Interromper")
+            self.summary.setText("Continuando a leitura…")
+            job.resume()
+
+    def _cancel(self) -> None:
+        job = self.preview or self.batch
+        if job:
+            self.resume.hide()
             self.stop.setEnabled(False)
-            self.summary.setText("Interrompendo após o documento atual…")
+            job.cancel()
 
     @Slot()
     def _done(self) -> None:
         if self.preview:
-            if not self.stop.isEnabled():
+            if self.preview.cancelled:
                 self.summary.setText(
                     f"Leitura interrompida · Analisados {self.results.rowCount()}"
                 )
             if self.progress.maximum() == 0:
                 self.progress.setRange(0, 1)
-            if self.stop.isEnabled() and self.progress.maximum() == len(
+            if not self.preview.cancelled and self.progress.maximum() == len(
                 self.preview.entries
             ):
                 self.entries = self.preview.entries
@@ -809,7 +860,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._running():
-            self.interrupt()
+            self._cancel()
             self.statusBar().showMessage("Aguarde a conclusão da operação para fechar.")
             event.ignore()
             return
@@ -963,6 +1014,6 @@ class MainWindow(QMainWindow):
             self.notice.setText(
                 "Conferência concluída. Verifique as pendências abertas."
             )
-        elif not self.stop.isEnabled():
+        elif job.cancelled:
             self.summary.setText("Lote interrompido · " + self.summary.text())
         self._busy(False)

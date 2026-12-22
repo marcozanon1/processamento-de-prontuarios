@@ -1,4 +1,6 @@
+import sqlite3
 from collections.abc import Iterator
+from contextlib import closing
 from datetime import date, datetime
 from unittest.mock import MagicMock, call, patch
 
@@ -92,6 +94,33 @@ def connection(source: FirebirdSource) -> Iterator[MagicMock]:
 def cursor(connection: MagicMock) -> MagicMock:
     result: MagicMock = connection.cursor.return_value
     return result
+
+
+def test_external_accounts_only_check_membership() -> None:
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript("""
+            CREATE TABLE ATCABECATEND (
+                ID, ID_RICADPAC, tp_atendimento, data_hora_entrada
+            );
+            CREATE TABLE RECADATE (ID_ATCABECATEND, PRONT, reg, conv, matricula);
+            CREATE TABLE RICADPAC (ID, pront, nome, CPF);
+            CREATE TABLE TBCONVEN (cod, nome);
+            CREATE TABLE FCCTAEXT (MATRICULA);
+            INSERT INTO RICADPAC VALUES (1, '123', 'TESTE', NULL);
+            INSERT INTO TBCONVEN VALUES (10, 'PLANO');
+            INSERT INTO ATCABECATEND VALUES (2, 1, 'E', '2025-02-03');
+            INSERT INTO RECADATE VALUES (2, '123', '456', 10, 7);
+            INSERT INTO FCCTAEXT VALUES (8);
+        """)
+        pair = ("123", "456")
+        assert db.execute(EXTERNAL_SQL, pair).fetchall() == []
+        db.execute("INSERT INTO FCCTAEXT VALUES (7), (7)")
+        assert len(db.execute(EXTERNAL_SQL, pair).fetchall()) == 1
+
+        # Distinct encounters can have identical projected fields.
+        db.execute("INSERT INTO ATCABECATEND VALUES (3, 1, 'E', '2025-02-03')")
+        db.execute("INSERT INTO RECADATE VALUES (3, '123', '456', 10, 7)")
+        assert len(db.execute(EXTERNAL_SQL, pair).fetchall()) == 2
 
 
 @pytest.mark.parametrize("internal", [True, False])
