@@ -130,7 +130,7 @@ def test_number_same_pair_in_batch_and_after_restart(tmp_path: Path) -> None:
     with open_store(db) as store:
         processor(store).run(paths[:3], tmp_path)
         assert not store.issues()
-    occupied = base.with_stem(base.stem + "_4")
+    occupied = destination_path(INTERNAL, tmp_path, number=4)
     occupied.write_bytes(b"existing")
     with open_store(db) as store:
         processor(store).run(paths[3:], tmp_path)
@@ -138,7 +138,7 @@ def test_number_same_pair_in_batch_and_after_restart(tmp_path: Path) -> None:
         assert len(store.hashes_for("123", "45")) == 4
         assert occupied.read_bytes() == b"existing"
         for row, suffix, content in zip(
-            store.history(), ("", "_2", "_3", "_5"), contents, strict=True
+            store.history(), ("", "_02", "_03", "_05"), contents, strict=True
         ):
             target = base.with_stem(base.stem + suffix)
             assert Path(row["destination"]) == target
@@ -239,23 +239,37 @@ def test_reconcile_without_automatic_deletion(tmp_path: Path, failure: str) -> N
         assert dest.exists() == (failure != "before")
 
 
+def test_skip_occupied_numbers_without_history(tmp_path: Path) -> None:
+    pdf = sample(tmp_path, "a")
+    content = pdf.read_bytes()
+    first = destination_path(INTERNAL, tmp_path)
+    first.parent.mkdir(parents=True)
+    first.write_bytes(b"existing")
+    with open_store(tmp_path / "db") as store:
+        processor(store).run([pdf], tmp_path)
+        assert not store.issues()
+        assert first.read_bytes() == b"existing"
+        assert destination_path(INTERNAL, tmp_path, number=2).read_bytes() == content
+
+
 def test_collision_then_manual_retry_to_new_root(tmp_path: Path) -> None:
     pdf = sample(tmp_path, "a")
     target = destination_path(INTERNAL, tmp_path)
     target.parent.mkdir(parents=True)
-    target.write_bytes(b"another PDF")
+    content = pdf.read_bytes()
+    target.write_bytes(content)
     with open_store(tmp_path / "local.db") as store:
         processor(store).run([pdf], tmp_path)
         row = store.history()[0]
         assert row["outcome"] == "CONFLICT" and store.issues()
-        assert pdf.exists() and target.read_bytes() == b"another PDF"
+        assert pdf.exists() and target.read_bytes() == content
         processor(store).run(
             [pdf],
             tmp_path / "other",
             review=Review(row["id"], row["sha256"], TEMPLATES[0]),
         )
         assert not store.issues() and not pdf.exists()
-        assert target.read_bytes() == b"another PDF"
+        assert target.read_bytes() == content
         assert destination_path(INTERNAL, tmp_path / "other").exists()
 
 

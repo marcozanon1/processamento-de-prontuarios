@@ -59,7 +59,7 @@ A prévia e o lote usam `PausableJob` em [jobs.py](../src/prontuarios/presentati
 
 SQLite e compartilhamento não formam uma transação única. `destination_path` aplica [RF04 e D3](REQUIREMENTS.md) sem acessar disco. Rejeite campos obrigatórios vazios e CPF informado sem dígitos.
 
-1. `LocalStore.transfer` pula sufixos ocupados e registra origem, hash e destino antes de chamar `move_pdf` com o mesmo número. Uma colisão no nome padrão sem histórico ou durante a publicação exige revisão. A chamada isolada não grava histórico. Verifique origem e colisões. Crie diretórios ausentes.
+1. `LocalStore.transfer` usa o nome sem sufixo para o primeiro PDF e numera os seguintes a partir de `_02`, pula nomes ocupados por arquivos diferentes e registra origem, hash e destino antes de chamar `move_pdf` com o mesmo número. Uma cópia idêntica no destino sem histórico ou uma colisão durante a publicação exige revisão. A chamada isolada não grava histórico. Verifique origem e colisões. Crie diretórios ausentes.
 2. Copie em blocos para temporário exclusivo na pasta final. Execute `flush` e `fsync`, feche e compare SHA-256 com o original.
 3. Publique sem substituição, mesmo sob concorrência. Use rename no mesmo diretório no Windows ou link físico seguido da remoção do nome temporário em Linux. Se a operação não for suportada, pare.
 4. Releia o destino e grave a verificação local. Antes de remover a origem, reconfira hash, identidade, tamanho e modificação. Falha na confirmação impede remoção. Não há bloqueio contra alterações externas.

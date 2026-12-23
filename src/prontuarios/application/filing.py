@@ -30,7 +30,7 @@ def destination_path(encounter: Encounter, root: Path, *, number: int = 1) -> Pa
     )
     if number < 1:
         raise ValueError("Invalid document number")
-    suffix = f"_{number}" if number > 1 else ""
+    suffix = f"_{number:02d}" if number > 1 else ""
     filename = "_".join(fields) + suffix + ".pdf"
     if len(filename.encode("utf-16-le")) > 255 * 2:
         raise ValueError("Filename exceeds 255 UTF-16 code units")

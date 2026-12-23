@@ -476,11 +476,18 @@ class LocalStore:
         )
         try:
             destination = destination_path(encounter, root, number=number).absolute()
-            while number > 1 and os.path.lexists(destination):
+            while os.path.lexists(destination):
+                if pdf.path.samefile(destination) or matches_archive(
+                    destination, pdf.sha256
+                ):
+                    break
                 number += 1
                 destination = destination_path(
                     encounter, root, number=number
                 ).absolute()
+        except OSError:
+            self.hold(attempt, TransferStatus.IO_ERROR.value)
+            return TransferStatus.IO_ERROR
         except ValueError:
             self.hold(attempt, TransferStatus.INVALID_NAME.value)
             return TransferStatus.INVALID_NAME

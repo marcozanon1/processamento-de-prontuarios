@@ -218,7 +218,7 @@ def test_interrupted_transfer(pdf: PdfReading, tmp_path: Path, stage: str) -> No
 def test_conflict_and_pending_block_transfer(pdf: PdfReading, tmp_path: Path) -> None:
     target = destination_path(ENCOUNTER, tmp_path)
     target.parent.mkdir(parents=True)
-    target.write_bytes(b"existing")
+    target.write_bytes(pdf.path.read_bytes())
     with open_store(tmp_path / "local.db") as store:
         attempt = store.save_attempt(store.start_batch(), pdf, DAY, OCR, ENCOUNTER)
         store.add_issue(attempt, "review", "conferir")
@@ -230,7 +230,7 @@ def test_conflict_and_pending_block_transfer(pdf: PdfReading, tmp_path: Path) ->
         )
         assert store.issues()[0]["kind"] == "review"
         assert not store.has_completed(pdf.sha256)
-    assert pdf.path.exists() and target.read_bytes() == b"existing"
+    assert pdf.path.exists() and target.read_bytes() == pdf.path.read_bytes()
 
 
 def test_final_commit_failure_remains_recoverable(

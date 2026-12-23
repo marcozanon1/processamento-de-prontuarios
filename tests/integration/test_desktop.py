@@ -379,7 +379,8 @@ def test_resume_batch_numbers_same_pair(tmp_path: Path) -> None:
             assert status and status.text() == "Movido"
             assert not path.exists()
         first, second = [Path(row["destination"]) for row in store.history()]
-        assert second == first.with_stem(first.stem + "_2")
+        assert first.name.endswith("_PLANO.pdf")
+        assert second == first.with_stem(first.stem + "_02")
         assert first.is_file() and second.is_file()
         window.close()
 

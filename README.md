@@ -104,7 +104,7 @@ Em **Digitalizadores**, selecione o nome na lista e clique em **Excluir digitali
 | --- | --- |
 | A conexão falhou | Confira a rede, a versão e os dados fornecidos pela equipe. Digite a senha de novo e clique em **Testar conexão**. Se a falha persistir, procure a equipe de informática. |
 | O PDF está ausente ou alterado | Confira a pasta de origem. Se o arquivo mudou, selecione-o novamente em **Processamento** para uma nova leitura. |
-| Dois PDFs têm o mesmo prontuário e registro | Para PDFs diferentes e validados, o primeiro mantém o nome padrão e os seguintes recebem `_2.pdf`, `_3.pdf` e assim por diante, inclusive em lotes posteriores. O programa pula sufixos ocupados. Cópias idênticas continuam sujeitas a revisão. |
+| Dois PDFs têm o mesmo prontuário e registro | Para PDFs diferentes e validados, o primeiro mantém o nome padrão e os seguintes recebem `_02.pdf`, `_03.pdf` e assim por diante, inclusive em lotes posteriores. O programa pula sufixos ocupados. Cópias idênticas continuam sujeitas a revisão. |
 | Já existe um arquivo com o mesmo nome no destino | Não apague nem substitua o arquivo existente. Peça ajuda para conferir as duas versões. |
 | A rede caiu durante a movimentação | Restabeleça o acesso e use **Pendências → Conferir transferências**. O programa também faz essa conferência ao abrir. Se houver duas cópias, preserve ambas e peça ajuda antes de repetir a operação. |
 | Não há resultados para exportar | Confira o período e o tipo em **Relatórios**. Em **Histórico**, veja se os documentos foram movidos. |
