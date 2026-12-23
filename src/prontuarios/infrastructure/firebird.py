@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -228,7 +228,9 @@ class FirebirdSource:
                 rows.extend(cursor.fetchmany(2))
         return [_encounter(row) for row in rows]
 
-    def eligible(self, filters: ReportFilter) -> list[EligibleEncounter]:
+    def eligible(
+        self, filters: ReportFilter, *, stop: Callable[[], bool] = lambda: False
+    ) -> list[EligibleEncounter]:
         if not filters.period:
             raise ValueError("Informe o período de atendimento.")
         start, end = filters.period
@@ -238,8 +240,12 @@ class FirebirdSource:
             for kind, sql in ELIGIBLE_SQL.items():
                 if filters.record_type and filters.record_type != kind:
                     continue
+                if stop():
+                    return []
                 cursor.execute(sql, bounds)
                 for identifier, record, registration, name, code, entry in cursor:
+                    if stop():
+                        return []
                     encounters.append(
                         EligibleEncounter(
                             _required(identifier),

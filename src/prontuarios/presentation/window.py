@@ -958,7 +958,7 @@ class MainWindow(QMainWindow):
             or self.batch
             or self.reports.query
             or self.reports.job
-            or self.encounters.query
+            or self.encounters.running
             or self.encounters.job
         )
 

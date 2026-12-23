@@ -1088,6 +1088,7 @@ def test_encounters_snapshot_filters_and_pending_export(tmp_path: Path) -> None:
         view = window.encounters
         view.start.setDate(QDate(2024, 2, 29))
         view.end.setDate(view.start.date())
+        view.kind.setCurrentText("Todos")
         view.consult.click()
         wait_for(lambda: view.query is None)
         assert [count.text() for count in view.counts] == ["3", "1", "1", "1", "33,3%"]
@@ -1122,7 +1123,8 @@ def test_encounters_snapshot_filters_and_pending_export(tmp_path: Path) -> None:
         assert "TESTE & FILHOS" in content
         assert "002 001 29/02/2024 Interno" in content
         assert "ARQUIVADO" not in content and "REVISAR" not in content
-        eligible.assert_called_once_with(ReportFilter((day, day)))
+        eligible.assert_called_once()
+        assert eligible.call_args.args == (ReportFilter((day, day)),)
         lookup.assert_not_called()
         eligible.side_effect = ConnectionError("private")
         view.consult.click()
@@ -1150,10 +1152,14 @@ def test_encounters_ignore_stale_query_and_distinguish_empty_from_failure(
 
     started, release = Event(), Event()
 
-    def delayed(filters: ReportFilter) -> list[EligibleEncounter]:
+    def delayed(
+        filters: ReportFilter, *, stop: Callable[[], bool]
+    ) -> list[EligibleEncounter]:
         assert not QThread.isMainThread()
-        started.set()
-        release.wait(timeout=4)
+        if filters.record_type == RecordType.INTERNAL:
+            started.set()
+            release.wait(timeout=4)
+            assert stop()
         return []
 
     with (
@@ -1164,6 +1170,11 @@ def test_encounters_ignore_stale_query_and_distinguish_empty_from_failure(
         window.show()
         window.group.button(4).click()
         view = window.encounters
+        assert view.kind.currentIndex() == -1
+        view.consult.click()
+        assert "tipo de atendimento" in view.note.text()
+        assert view.query is None
+        view.kind.setCurrentText("Interno")
         view.consult.click()
         assert "Configurações" in view.note.text()
         window.source = FirebirdSource("fake", "fake", "fake")
@@ -1174,16 +1185,21 @@ def test_encounters_ignore_stale_query_and_distinguish_empty_from_failure(
         view.start.setDate(view.end.date())
         view.consult.click()
         wait_for(started.is_set)
-        assert not view.consult.isEnabled() and not window.close()
+        assert view.consult.text() == "Cancelar" and not window.close()
         window.group.button(0).click()
+        assert window.pages.currentIndex() == 0 and window.files.isEnabled()
         window.group.button(4).click()
+        view.consult.click()
+        assert view.query is None and "cancelada" in view.note.text()
+        assert view.running and not window.close()
         view.kind.setCurrentText("Externo")
-        release.set()
-        wait_for(lambda: view.query is None)
         assert view.report is None and all(c.text() == "—" for c in view.counts)
         view.consult.click()
         wait_for(lambda: view.query is None)
+        assert view.running
         assert eligible.call_args.args[0].record_type == RecordType.EXTERNAL
+        release.set()
+        wait_for(lambda: not view.running)
         assert "Nenhum" in view.note.text() and not view.export.isEnabled()
         assert [c.text() for c in view.counts] == ["0", "0", "0", "0", "0,0%"]
         with patch.object(LocalStore, "encounter_status", side_effect=OSError):
@@ -1313,4 +1329,41 @@ def test_verification_skips_shutdown(tmp_path: Path, case: str) -> None:
         assert window.shutdown.isChecked() and not view.shutdown.isChecked()
         assert not window.shutdown_timer.isActive()
         power.assert_not_called()
+        window.close()
+
+
+def test_encounters_require_selection_and_replace_waiting_query(tmp_path: Path) -> None:
+    release = Event()
+
+    def delayed(*args: object, **kwargs: object) -> list[object]:
+        release.wait(5)
+        return []
+
+    with (
+        open_store(tmp_path / "local.sqlite") as store,
+        patch.object(FirebirdSource, "eligible", side_effect=delayed) as eligible,
+    ):
+        window = MainWindow(store)
+        window.source = FirebirdSource("fake", "fake", "fake")
+        view = window.encounters
+        view.consult.click()
+        assert not view.query and not view.running
+        eligible.assert_not_called()
+        try:
+            for kind in ("Interno", "Externo"):
+                view.kind.setCurrentText(kind)
+                view.consult.click()
+                wait_for(lambda: eligible.call_count == len(view.running))
+            view.start.setDate(view.start.date().addDays(-1))
+            assert view.query is None and view.consult.text() == "Consultar"
+            view.consult.click()
+            assert "Aguardando" in view.note.text()
+            view.kind.setCurrentText("Todos")
+            view.consult.click()
+            assert len(view.running) == 2
+        finally:
+            release.set()
+            wait_for(lambda: not view.running)
+        assert eligible.call_count == 3
+        assert view.report and view.report.filters.record_type is None
         window.close()

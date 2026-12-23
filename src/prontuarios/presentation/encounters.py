@@ -41,17 +41,22 @@ class EncounterJob(QThread):
         self.source = source
         self.filters = filters
         self.result: EncounterReport | None = None
-        self.obsolete = False
         self.error: str = LookupIssue.UNAVAILABLE
 
     def run(self) -> None:
         try:
-            encounters = self.source.eligible(self.filters)
+            encounters = self.source.eligible(
+                self.filters, stop=self.isInterruptionRequested
+            )
+            if self.isInterruptionRequested():
+                return
             self.error = "Não foi possível consultar o histórico local."
             with open_store(self.database, read_only=True) as store:
                 archived, review = store.encounter_status(
                     [item.encounter_id for item in encounters]
                 )
+            if self.isInterruptionRequested():
+                return
             self.result = compare_encounters(self.filters, encounters, archived, review)
         except FirebirdUnavailable as error:
             self.error = CONNECTION_ERRORS[error.issue]
@@ -143,6 +148,7 @@ class Encounters(ReportPage):
         )
         self.source = source
         self.query: EncounterJob | None = None
+        self.running: set[EncounterJob] = set()
         self.report: EncounterReport | None = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -151,6 +157,8 @@ class Encounters(ReportPage):
         controls.addWidget(label("Data de internação ou atendimento", "subheading"))
         filters = QHBoxLayout()
         self.add_filters(filters)
+        self.kind.setPlaceholderText("Selecione")
+        self.kind.setCurrentIndex(-1)
         # Firebird uses midnight after the final day as an exclusive bound.
         self.end.setMaximumDate(self.end.maximumDate().addDays(-1))
         self.consult = button("Consultar", primary=True)
@@ -219,7 +227,12 @@ class Encounters(ReportPage):
 
     def invalidate(self) -> None:
         if self.query:
-            self.query.obsolete = True
+            if self.query in self.running:
+                self.query.requestInterruption()
+            else:
+                self.query.deleteLater()
+            self.query = None
+        self.consult.setText("Consultar")
         self.report = None
         self.enable_export(None)
         if not self.job:
@@ -228,15 +241,20 @@ class Encounters(ReportPage):
         for count in self.counts:
             count.setText("—")
         self.note.setText(
-            "Aguarde o fim da consulta anterior para consultar novamente."
-            if self.query
+            "Selecione o tipo de atendimento."
+            if self.kind.currentIndex() < 0
             else "Clique em Consultar para atualizar os atendimentos."
         )
 
     def load(self) -> None:
         if self.query:
+            self.invalidate()
+            self.note.setText("Consulta cancelada.")
             return
         self.invalidate()
+        if self.kind.currentIndex() < 0:
+            self.kind.setFocus()
+            return
         kind = self.kind.currentData()
         try:
             filters = ReportFilter(
@@ -250,19 +268,34 @@ class Encounters(ReportPage):
         if not source:
             self.note.setText("Teste a conexão com o Firebird em Configurações.")
             return
-        self.consult.setEnabled(False)
-        self.note.setText("Consultando atendimentos e histórico local…")
+        self.consult.setText("Cancelar")
         self.query = EncounterJob(self.database, source, filters)
-        self.query.finished.connect(self.loaded)
-        self.query.start()
+        self.start_query()
+
+    def start_query(self) -> None:
+        job = self.query
+        if not job or job in self.running:
+            return
+        # A cancelled driver's blocking call may still be returning. Bound connections.
+        if len(self.running) >= 2:
+            self.note.setText("Aguardando a liberação de uma conexão…")
+            return
+        self.note.setText("Consultando atendimentos e histórico local…")
+        self.running.add(job)
+        job.finished.connect(self.loaded)
+        job.start()
 
     def loaded(self) -> None:
-        job = self.query
-        assert job
-        self.query = None
+        job = self.sender()
+        assert isinstance(job, EncounterJob)
+        self.running.remove(job)
         job.deleteLater()
-        self.consult.setEnabled(True)
-        if job.obsolete or job.source is not self.source():
+        if job is not self.query:
+            self.start_query()
+            return
+        self.query = None
+        self.consult.setText("Consultar")
+        if job.source is not self.source():
             self.invalidate()
             return
         if not job.result:

@@ -123,6 +123,8 @@ Em **Digitalizadores**, selecione o nome na lista e clique em **Excluir digitali
 2. Confira o total e o percentual de atendimentos digitalizados. Cada atendimento conta uma vez. **Digitalizado** indica arquivamento confirmado pelo aplicativo. **Em revisão** indica uma ocorrência aberta ou transferência incerta vinculada ao atendimento, sem arquivamento confirmado. **Pendente** indica que nenhuma dessas condições foi encontrada. Um documento sem atendimento confirmado no Firebird continua na tela **Pendências** sem alterar a contagem de revisões.
 3. Busque pelo nome, registro ou prontuário e filtre pelo status. Esses filtros alteram apenas as linhas visíveis. **Exportar pendentes em PDF** inclui todos os pendentes do período e tipo consultados. **O PDF identifica pacientes.** Salve-o em pasta protegida com um nome novo.
 
+O tipo começa sem seleção. Para pesquisar os dois tipos, escolha **Todos** explicitamente. Durante a consulta, você pode navegar pelas outras telas ou clicar em **Cancelar**. Mudar as datas ou o tipo também cancela a pesquisa. Clique em **Consultar** para buscar os novos resultados.
+
 Use **Consultar** para atualizar os resultados. Se a consulta falhar, a tela limpa os totais e bloqueia a exportação. Confira a conexão e tente novamente. O acompanhamento considera apenas os arquivamentos registrados nesta base pelo aplicativo desde o início do uso da funcionalidade. Arquivos antigos em pastas não entram na comparação.
 
 ### Backup e restauração

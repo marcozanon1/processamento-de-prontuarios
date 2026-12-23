@@ -356,3 +356,15 @@ def test_bulk_discards_partial_result(
         source.eligible(ReportFilter((day, day)))
     assert caught.value.issue is ConnectionIssue.NETWORK
     assert "secret" not in str(caught.value)
+
+
+def test_cancel_bulk_discards_rows_and_skips_second_type(
+    source: FirebirdSource, connection: MagicMock
+) -> None:
+    cur = cursor(connection)
+    day = date(2025, 2, 3)
+    row = (101, "001", "003", "TESTE", "I", day)
+    cur.__iter__.side_effect = [iter([row, row])]
+    checks = iter([False, False, True])
+    assert source.eligible(ReportFilter((day, day)), stop=lambda: next(checks)) == []
+    cur.execute.assert_called_once()
