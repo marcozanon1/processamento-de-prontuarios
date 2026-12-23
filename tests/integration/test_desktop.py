@@ -309,10 +309,9 @@ def test_full_batch_then_correct_after_restart(tmp_path: Path) -> None:
             window.close()
 
 
-def test_resume_batch_preserves_pair_comparison(tmp_path: Path) -> None:
+def test_resume_batch_numbers_same_pair(tmp_path: Path) -> None:
     from PySide6.QtWidgets import QMessageBox
 
-    from prontuarios.application.batch import PAIR_CONFLICT
     from prontuarios.application.lookup import Encounter
     from prontuarios.domain.dates import ClinicalRecord, RecordType
 
@@ -377,8 +376,11 @@ def test_resume_batch_preserves_pair_comparison(tmp_path: Path) -> None:
         assert lookup.call_count == extract.call_count == 2
         for index, path in enumerate(paths):
             status = window.results.item(index, 1)
-            assert status and status.text() == PAIR_CONFLICT
-            assert path.exists()
+            assert status and status.text() == "Movido"
+            assert not path.exists()
+        first, second = [Path(row["destination"]) for row in store.history()]
+        assert second == first.with_stem(first.stem + "_2")
+        assert first.is_file() and second.is_file()
         window.close()
 
 

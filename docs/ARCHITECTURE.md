@@ -17,7 +17,7 @@ O domínio usa a biblioteca padrão. A aplicação depende do domínio. Mantenha
 ## Lote e revisão
 
 1. **Prévia** — Descubra entradas, leia PDFs e execute OCR em QThread sem consultar o hospital, gravar lote ou mover arquivos. Retenha campos e hash, descarte imagens. Trocar modelo invalida a leitura.
-2. **Preparação** — `BatchProcessor` confere o hash, consulta o atendimento e registra cada tentativa, inclusive a espera por transferência. Compare hashes e pares no lote e com o histórico antes de mover. Confira colisões no destino ao publicar. Aplique [D4](REQUIREMENTS.md).
+2. **Preparação** — `BatchProcessor` confere o hash, consulta o atendimento e registra cada tentativa, inclusive a espera por transferência. Compare hashes no lote e com o histórico antes de mover. Para cada par validado, numere os PDFs distintos a partir da quantidade de conclusões em `completed` mais um. Confira colisões no destino ao publicar. Aplique [D4](REQUIREMENTS.md).
 3. **Transferência** — Releia cada PDF elegível e confira o hash. Processe sequencialmente, isolando erros e atendendo à parada entre itens de cada fase. Itens não iniciados permanecem na origem.
 4. **Revisão** — Qt PDF exibe os mesmos bytes conferidos contra a tentativa anterior. Reprocessar aplica correções e repete a consulta. Grave nova tentativa e baixa das pendências anteriores na mesma transação. Preserve o histórico e registre novas falhas. A única substituição de conclusão permitida segue D9.
 
@@ -59,7 +59,7 @@ A prévia e o lote usam `PausableJob` em [jobs.py](../src/prontuarios/presentati
 
 SQLite e compartilhamento não formam uma transação única. `destination_path` aplica [RF04 e D3](REQUIREMENTS.md) sem acessar disco. Rejeite campos obrigatórios vazios e CPF informado sem dígitos.
 
-1. `LocalStore.transfer` registra origem, hash e destino antes de chamar `move_pdf`. A chamada isolada não grava histórico. Verifique origem e colisões. Crie diretórios ausentes.
+1. `LocalStore.transfer` pula sufixos ocupados e registra origem, hash e destino antes de chamar `move_pdf` com o mesmo número. Uma colisão no nome padrão sem histórico ou durante a publicação exige revisão. A chamada isolada não grava histórico. Verifique origem e colisões. Crie diretórios ausentes.
 2. Copie em blocos para temporário exclusivo na pasta final. Execute `flush` e `fsync`, feche e compare SHA-256 com o original.
 3. Publique sem substituição, mesmo sob concorrência. Use rename no mesmo diretório no Windows ou link físico seguido da remoção do nome temporário em Linux. Se a operação não for suportada, pare.
 4. Releia o destino e grave a verificação local. Antes de remover a origem, reconfira hash, identidade, tamanho e modificação. Falha na confirmação impede remoção. Não há bloqueio contra alterações externas.

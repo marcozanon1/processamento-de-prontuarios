@@ -10,7 +10,6 @@ from prontuarios.application.batch import (
     CHANGED,
     DUPLICATE,
     INTERRUPTED,
-    PAIR_CONFLICT,
     BatchProcessor,
     Review,
     Update,
@@ -106,24 +105,46 @@ def test_mixed_batch_errors_and_repeated_binary(tmp_path: Path) -> None:
         processor(store).run([copy], tmp_path)
         assert store.issues()[-1]["reason"] == DUPLICATE
         processor(store).run([other], tmp_path)
-        assert store.issues()[-1]["reason"] == PAIR_CONFLICT
-        assert len(store.hashes_for("123", "45")) == 1
-        assert copy.exists() and other.exists()
+        assert len(store.issues()) == 5
+        assert len(store.hashes_for("123", "45")) == 2
+        assert copy.exists() and not other.exists()
+        assert destination_path(INTERNAL, tmp_path, number=2).exists()
         assert destination_path(INTERNAL, tmp_path).read_bytes() == first
 
 
-@pytest.mark.parametrize("identical", [True, False])
-def test_both_held_before_transfer(tmp_path: Path, identical: bool) -> None:
+def test_identical_copies_held_before_transfer(tmp_path: Path) -> None:
     a, b = sample(tmp_path, "a"), sample(tmp_path, "b")
-    if identical:
-        b.write_bytes(a.read_bytes())
+    b.write_bytes(a.read_bytes())
     with open_store(tmp_path / "db") as store:
         processor(store).run([a, b], tmp_path)
-        assert [i["reason"] for i in store.issues()] == [
-            DUPLICATE if identical else PAIR_CONFLICT
-        ] * 2
+        assert [i["reason"] for i in store.issues()] == [DUPLICATE] * 2
         assert not store.hashes_for("123", "45")
         assert a.exists() and b.exists()
+
+
+def test_number_same_pair_in_batch_and_after_restart(tmp_path: Path) -> None:
+    paths = [sample(tmp_path, name) for name in ("a", "b", "c", "d")]
+    contents = [path.read_bytes() for path in paths]
+    base = destination_path(INTERNAL, tmp_path)
+    db = tmp_path / "db"
+    with open_store(db) as store:
+        processor(store).run(paths[:3], tmp_path)
+        assert not store.issues()
+    occupied = base.with_stem(base.stem + "_4")
+    occupied.write_bytes(b"existing")
+    with open_store(db) as store:
+        processor(store).run(paths[3:], tmp_path)
+        assert not store.issues()
+        assert len(store.hashes_for("123", "45")) == 4
+        assert occupied.read_bytes() == b"existing"
+        for row, suffix, content in zip(
+            store.history(), ("", "_2", "_3", "_5"), contents, strict=True
+        ):
+            target = base.with_stem(base.stem + suffix)
+            assert Path(row["destination"]) == target
+            assert row["verified_at"] and row["outcome"] == "MOVED"
+            assert target.read_bytes() == content
+        assert not any(path.exists() for path in paths)
 
 
 def test_retry_after_restart_revalidates(tmp_path: Path) -> None:
@@ -299,7 +320,9 @@ def test_replacement_rechecks_files(tmp_path: Path, change: str) -> None:
         assert store.has_completed(store.history()[0]["sha256"])
 
 
-def test_no_replacement_for_batch_duplicates_or_pair_conflict(tmp_path: Path) -> None:
+def test_no_replacement_for_batch_duplicates_or_distinct_documents(
+    tmp_path: Path,
+) -> None:
     path = sample(tmp_path, "internal")
     other = sample(tmp_path, "other")
     copy = tmp_path / "copy.pdf"
@@ -313,11 +336,8 @@ def test_no_replacement_for_batch_duplicates_or_pair_conflict(tmp_path: Path) ->
         path.write_bytes(copy.read_bytes())
         processor(store).run([path, copy], tmp_path, confirm_replace=unexpected)
         processor(store).run([other], tmp_path, confirm_replace=unexpected)
-        assert [i["reason"] for i in store.issues()] == [
-            DUPLICATE,
-            DUPLICATE,
-            PAIR_CONFLICT,
-        ]
+        assert [i["reason"] for i in store.issues()] == [DUPLICATE, DUPLICATE]
+        assert destination_path(INTERNAL, tmp_path, number=2).is_file()
 
 
 def test_replacement_rollback_and_retry(tmp_path: Path) -> None:

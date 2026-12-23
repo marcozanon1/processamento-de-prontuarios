@@ -48,11 +48,12 @@ def move_pdf(
     encounter: Encounter,
     root: Path,
     *,
+    number: int = 1,
     on_verified: Callable[[], None] | None = None,
 ) -> TransferStatus:
     """Transfer one validated PDF. Never retry or replace a published file."""
     try:
-        destination = destination_path(encounter, root)
+        destination = destination_path(encounter, root, number=number)
     except ValueError:
         return TransferStatus.INVALID_NAME
 

@@ -1,6 +1,6 @@
 """Two-pass document processing, independent of the GUI and database drivers."""
 
-from collections import Counter, defaultdict
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
@@ -17,7 +17,6 @@ from prontuarios.application.lookup import (
 from prontuarios.domain.ocr import Extraction, Reading, Template
 
 DUPLICATE = "PDF idêntico já identificado"
-PAIR_CONFLICT = "PDFs diferentes para o mesmo prontuário e registro"
 WAITING = "Aguardando movimentação"
 CHANGED = "PDF alterado desde a leitura"
 INTERRUPTED = "Movimentação interrompida"
@@ -80,7 +79,6 @@ class Candidate:
     attempt: int
     digest: str
     update: Update
-    pair: tuple[str, str] | None
 
 
 class BatchProcessor:
@@ -199,15 +197,7 @@ class BatchProcessor:
             status = result.value
         update = Update(index, path, status, data, match, pdf.page_count, not ready)
         notify(update)
-        pair = None
-        if (
-            data.medical_record
-            and data.registration
-            and data.medical_record.is_identifier
-            and data.registration.is_identifier
-        ):
-            pair = (data.medical_record.text, data.registration.text)
-        return Candidate(attempt, pdf.sha256, update, pair)
+        return Candidate(attempt, pdf.sha256, update)
 
     def _publish(
         self,
@@ -219,17 +209,11 @@ class BatchProcessor:
         confirm_replace: Callable[[int], bool],
     ) -> None:
         hashes = Counter(c.digest for c in candidates)
-        pairs: dict[tuple[str, str], set[str]] = defaultdict(set)
-        for c in candidates:
-            if c.pair:
-                pairs[c.pair].add(c.digest)
         for c in candidates:
             row = c.update
             reason: str | None = None
             archived = None
-            if c.pair and len(pairs[c.pair]) > 1:
-                reason = PAIR_CONFLICT
-            elif hashes[c.digest] > 1:
+            if hashes[c.digest] > 1:
                 reason = DUPLICATE
             elif not row.final:
                 conflict = self.journal.conflict(c.attempt, manual)

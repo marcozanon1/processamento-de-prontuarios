@@ -13,7 +13,7 @@ def _component(text: str) -> str:
     return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", plain)
 
 
-def destination_path(encounter: Encounter, root: Path) -> Path:
+def destination_path(encounter: Encounter, root: Path, *, number: int = 1) -> Path:
     """Plan a Windows-compatible destination without touching the filesystem."""
     day = encounter.clinical.filing_date
     raw_cpf = (encounter.cpf or "").strip()
@@ -28,7 +28,10 @@ def destination_path(encounter: Encounter, root: Path) -> Path:
         _component(encounter.medical_record),
         _component(encounter.insurance_name),
     )
-    filename = "_".join(fields) + ".pdf"
+    if number < 1:
+        raise ValueError("Invalid document number")
+    suffix = f"_{number}" if number > 1 else ""
+    filename = "_".join(fields) + suffix + ".pdf"
     if len(filename.encode("utf-16-le")) > 255 * 2:
         raise ValueError("Filename exceeds 255 UTF-16 code units")
     return (

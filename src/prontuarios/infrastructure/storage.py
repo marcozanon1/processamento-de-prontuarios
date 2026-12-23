@@ -12,7 +12,6 @@ from typing import Literal
 
 from prontuarios.application.batch import (
     DUPLICATE,
-    PAIR_CONFLICT,
     WAITING,
     Archived,
     Review,
@@ -472,8 +471,16 @@ class LocalStore:
         self, attempt: int, pdf: PdfReading, encounter: Encounter, root: Path
     ) -> TransferStatus:
         """Commit intent and verification separately, outside network operations."""
+        number = (
+            len(self.hashes_for(encounter.medical_record, encounter.registration)) + 1
+        )
         try:
-            destination = destination_path(encounter, root).absolute()
+            destination = destination_path(encounter, root, number=number).absolute()
+            while number > 1 and os.path.lexists(destination):
+                number += 1
+                destination = destination_path(
+                    encounter, root, number=number
+                ).absolute()
         except ValueError:
             self.hold(attempt, TransferStatus.INVALID_NAME.value)
             return TransferStatus.INVALID_NAME
@@ -492,9 +499,7 @@ class LocalStore:
                      AND NOT EXISTS (SELECT 1 FROM issues i
                          WHERE i.attempt_id=a.id AND i.resolved_at IS NULL)
                      AND NOT EXISTS (SELECT 1 FROM completed c
-                         WHERE c.sha256=a.sha256 OR
-                         (c.medical_record=a.medical_record
-                          AND c.registration=a.registration))
+                         WHERE c.sha256=a.sha256)
                      AND NOT EXISTS (SELECT 1 FROM transfers t
                          JOIN attempts prior ON prior.id=t.attempt_id
                          WHERE (t.outcome IS NULL OR t.outcome='CHECK_DESTINATION')
@@ -521,7 +526,11 @@ class LocalStore:
                 raise ValueError("Conferir tentativa, pendências ou duplicidade")
 
         status = move_pdf(
-            pdf, encounter, root, on_verified=lambda: self._mark_verified(attempt)
+            pdf,
+            encounter,
+            root,
+            number=number,
+            on_verified=lambda: self._mark_verified(attempt),
         )
         with self._db:
             self._db.execute(
@@ -615,18 +624,14 @@ class LocalStore:
         ).fetchone()
         if self.has_completed(row["sha256"]):
             return self._archived(attempt) or DUPLICATE
-        if self.hashes_for(row["medical_record"], row["registration"]):
-            return PAIR_CONFLICT
         if not manual:
             prior = self._db.execute(
-                """SELECT a.sha256 FROM attempts a JOIN issues i ON i.attempt_id=a.id
-                   WHERE i.resolved_at IS NULL AND a.id<>? AND
-                   (a.sha256=? OR (coalesce(a.medical_record,a.ocr_record)=?
-                    AND coalesce(a.registration,a.ocr_registration)=?)) LIMIT 1""",
-                (attempt, row["sha256"], row["medical_record"], row["registration"]),
+                """SELECT 1 FROM attempts a JOIN issues i ON i.attempt_id=a.id
+                   WHERE i.resolved_at IS NULL AND a.id<>? AND a.sha256=? LIMIT 1""",
+                (attempt, row["sha256"]),
             ).fetchone()
             if prior:
-                return DUPLICATE if prior[0] == row["sha256"] else PAIR_CONFLICT
+                return DUPLICATE
         return None
 
     def reconcile(self) -> None:
