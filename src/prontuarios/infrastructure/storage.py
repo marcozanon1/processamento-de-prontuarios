@@ -1,9 +1,11 @@
 """Local history for one workstation. Each write method owns its transaction."""
 
+import json
 import os
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Literal
@@ -15,6 +17,7 @@ from prontuarios.application.batch import (
     Archived,
     Review,
 )
+from prontuarios.application.documents import CheckResult, Part
 from prontuarios.application.filing import destination_path
 from prontuarios.application.lookup import Encounter, LookupIssue
 from prontuarios.application.reports import (
@@ -23,29 +26,34 @@ from prontuarios.application.reports import (
     ReportFilter,
 )
 from prontuarios.domain.ocr import Extraction
-from prontuarios.infrastructure.pdf import PdfError, PdfReading
-from prontuarios.infrastructure.schema import MIGRATE_V2, SCHEMA
+from prontuarios.infrastructure.pdf import PdfError, PdfReading, read_pdf
+from prontuarios.infrastructure.schema import MIGRATE_V2, MIGRATE_V3, MIGRATE_V4, SCHEMA
 from prontuarios.infrastructure.transfer import (
     TransferStatus,
     matches_archive,
     move_pdf,
 )
 
+PART_PENDING = "Parte gerada aguardando processamento"
+
 
 @contextmanager
-def open_store(path: Path) -> Iterator["LocalStore"]:
+def open_store(path: Path, *, read_only: bool = False) -> Iterator["LocalStore"]:
     # Create new databases with owner-only permissions on POSIX.
-    if os.name == "posix" and not path.exists():
+    if not read_only and os.name == "posix" and not path.exists():
         path.touch(mode=0o600, exist_ok=False)
-    with closing(sqlite3.connect(path)) as db:
+    target = path.absolute().as_uri() + "?mode=ro" if read_only else path
+    with closing(sqlite3.connect(target, uri=read_only)) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
         db.execute("PRAGMA synchronous = FULL")
         version = db.execute("PRAGMA user_version").fetchone()[0]
+        if read_only and version != 4:
+            raise ValueError("Versão do banco local incompatível")
         if version == 0 and not db.execute("SELECT 1 FROM sqlite_master").fetchone():
             db.executescript(SCHEMA)
         elif (
-            version not in (1, 2)
+            version not in (1, 2, 3, 4)
             or not db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='view' AND name='history'"
             ).fetchone()
@@ -53,6 +61,10 @@ def open_store(path: Path) -> Iterator["LocalStore"]:
             raise ValueError("Banco local desconhecido ou versão incompatível")
         elif version == 1:
             db.executescript(MIGRATE_V2)
+        if version in (1, 2):
+            db.executescript(MIGRATE_V3)
+        if version in (1, 2, 3):
+            db.executescript(MIGRATE_V4)
         yield LocalStore(db)
 
 
@@ -143,6 +155,81 @@ class LocalStore:
                     (attempt_id,),
                 )
 
+    def save_check(self, result: CheckResult) -> None:
+        path = str(result.path.absolute())
+        with self._db:
+            self._db.execute("DELETE FROM mixed_alerts WHERE source=?", (path,))
+            if result.starts:
+                self._db.execute(
+                    "INSERT INTO mixed_alerts VALUES(?,?,?,?,?)",
+                    (
+                        path,
+                        result.digest,
+                        result.scanned.isoformat() if result.scanned else None,
+                        result.pages,
+                        json.dumps(result.starts),
+                    ),
+                )
+
+    def mixed_alerts(self) -> list[CheckResult]:
+        return [
+            CheckResult(
+                Path(path),
+                digest,
+                date.fromisoformat(scanned) if scanned else None,
+                pages,
+                tuple(json.loads(starts)),
+            )
+            for path, digest, scanned, pages, starts in self._db.execute(
+                "SELECT source,sha256,scanned_on,pages,starts FROM mixed_alerts "
+                "ORDER BY source"
+            )
+        ]
+
+    def dismiss_check(self, result: CheckResult) -> None:
+        with self._db:
+            self._delete_alert(result)
+
+    def _delete_alert(self, result: CheckResult) -> None:
+        self._db.execute(
+            "DELETE FROM mixed_alerts WHERE source=? AND sha256=?",
+            (str(result.path.absolute()), result.digest),
+        )
+
+    def register_split(self, parts: list[Part], result: CheckResult) -> None:
+        """Keep the scan date without creating processing attempts or issues."""
+        scanned = result.scanned
+        with self._db:
+            self._delete_alert(result)
+            self._db.executemany(
+                "INSERT INTO split_parts(source,sha256,scanned_on) VALUES(?,?,?)",
+                [
+                    (
+                        str(part.path.absolute()),
+                        part.sha256,
+                        scanned.isoformat() if scanned else None,
+                    )
+                    for part in parts
+                ],
+            )
+
+    def read_document(self, path: Path) -> PdfReading | PdfError:
+        pdf = read_pdf(path)
+        if isinstance(pdf, PdfError):
+            return pdf
+        origin = self._db.execute(
+            """SELECT scanned_on FROM split_parts WHERE source=?1 AND sha256=?2
+               UNION ALL
+               SELECT scanned_on FROM attempts a JOIN issues i ON a.id=i.attempt_id
+               WHERE a.source=?1 AND a.sha256=?2 AND i.reason=?3 LIMIT 1""",
+            (str(path.absolute()), pdf.sha256, PART_PENDING),
+        ).fetchone()
+        if origin:
+            return replace(
+                pdf, creation_date=date.fromisoformat(origin[0]) if origin[0] else None
+            )
+        return pdf
+
     def save_attempt(
         self,
         batch_id: int,
@@ -166,8 +253,9 @@ class LocalStore:
                     batch_id,source,sha256,pages,processed_on,scanned_on,layout,
                     ocr_record,record_confidence,ocr_registration,registration_confidence,
                     ocr_operator,operator_confidence,medical_record,registration,
-                    patient_name,cpf,insurance_code,insurance_name,record_type,filing_date
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    patient_name,cpf,insurance_code,insurance_name,record_type,filing_date,
+                    encounter_id
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     batch_id,
                     str(pdf.path.absolute()),
@@ -192,6 +280,7 @@ class LocalStore:
                     encounter.insurance_name if encounter else None,
                     encounter.clinical.record_type.value if encounter else None,
                     encounter.clinical.filing_date.isoformat() if encounter else None,
+                    encounter.encounter_id if encounter else None,
                 ),
             )
             attempt = cursor.lastrowid
@@ -220,6 +309,13 @@ class LocalStore:
                         "UPDATE attempts SET operator_id=? WHERE id=?",
                         (review.operator_id, attempt),
                     )
+            if reading:
+                self._db.execute(
+                    """UPDATE issues SET resolved_at=CURRENT_TIMESTAMP
+                       WHERE reason=? AND resolved_at IS NULL AND attempt_id IN
+                       (SELECT id FROM attempts WHERE source=? AND sha256=?)""",
+                    (PART_PENDING, str(reading.path.absolute()), reading.sha256),
+                )
             if staged:
                 self._issue(attempt, "review", WAITING)
             if isinstance(pdf, PdfError):
@@ -237,6 +333,33 @@ class LocalStore:
                 kind = "error" if lookup is LookupIssue.UNAVAILABLE else "review"
                 self._issue(attempt, kind, lookup.value)
             return attempt
+
+    def encounter_status(self, identifiers: list[str]) -> tuple[set[str], set[str]]:
+        """Read both sets in one snapshot, independent of the scan date."""
+        archived: set[str] = set()
+        review: set[str] = set()
+        rows = self._db.execute(
+            """SELECT a.encounter_id,
+                      t.outcome IN ('MOVED','REPLACED') AND t.verified_at IS NOT NULL
+                        AND c.sha256 IS NOT NULL AS archived,
+                      t.outcome='CHECK_DESTINATION' OR
+                        (t.attempt_id IS NOT NULL AND t.outcome IS NULL) OR
+                        EXISTS (SELECT 1 FROM issues i
+                                WHERE i.attempt_id=a.id AND i.resolved_at IS NULL)
+                        AS unresolved
+               FROM attempts a
+               LEFT JOIN transfers t ON t.attempt_id=a.id
+               LEFT JOIN completed c ON c.sha256=a.sha256
+                 AND c.medical_record=a.medical_record AND c.registration=a.registration
+               WHERE a.encounter_id IN (SELECT value FROM json_each(?))""",
+            (json.dumps(identifiers),),
+        )
+        for identifier, completed, unresolved in rows:
+            if completed:
+                archived.add(identifier)
+            elif unresolved:
+                review.add(identifier)
+        return archived, review
 
     def productivity(self, filters: ReportFilter) -> ProductivityReport:
         start, end = filters.period or (date.min, date.max)
@@ -363,7 +486,7 @@ class LocalStore:
                    WHERE a.id=? AND a.source=? AND a.sha256=?
                      AND a.medical_record=? AND a.registration=?
                      AND a.patient_name=? AND a.cpf IS ? AND a.insurance_name=?
-                     AND a.record_type=? AND a.filing_date=?
+                     AND a.record_type=? AND a.filing_date=? AND a.encounter_id=?
                      AND NOT EXISTS (SELECT 1 FROM transfers own
                          WHERE own.attempt_id=a.id)
                      AND NOT EXISTS (SELECT 1 FROM issues i
@@ -390,6 +513,7 @@ class LocalStore:
                     encounter.insurance_name,
                     encounter.clinical.record_type.value,
                     encounter.clinical.filing_date.isoformat(),
+                    encounter.encounter_id,
                     str(destination),
                 ),
             )
@@ -439,7 +563,8 @@ class LocalStore:
                  AND c.medical_record=a.medical_record AND c.registration=a.registration
                JOIN history h ON h.sha256=c.sha256 AND h.medical_record=c.medical_record
                  AND h.registration=c.registration
-               WHERE a.id=? AND h.outcome IN ('MOVED','REPLACED')
+               WHERE a.id=? AND a.encounter_id=h.encounter_id
+                 AND h.outcome IN ('MOVED','REPLACED')
                  AND h.verified_at IS NOT NULL""",
             (attempt,),
         ).fetchall()

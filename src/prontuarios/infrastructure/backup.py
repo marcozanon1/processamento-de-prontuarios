@@ -15,7 +15,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 
-from prontuarios.infrastructure.schema import SCHEMA, SCHEMA_V1
+from prontuarios.infrastructure.schema import SCHEMA, SCHEMA_V1, SCHEMA_V2, SCHEMA_V3
 
 LEGACY = b"PRONTUARIOS-1\n"
 MAGIC = b"PRONTUARIOS-2\n"
@@ -32,9 +32,10 @@ def _validate(path: Path) -> None:
         ) as db,
     ):
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (1, 2):
+        schemas = {1: SCHEMA_V1, 2: SCHEMA_V2, 3: SCHEMA_V3, 4: SCHEMA}
+        if version not in schemas:
             raise ValueError("Versão de backup incompatível")
-        reference.executescript(SCHEMA_V1 if version == 1 else SCHEMA)
+        reference.executescript(schemas[version])
         db.execute("PRAGMA trusted_schema=OFF")
         if (
             db.execute(OBJECTS).fetchall() != reference.execute(OBJECTS).fetchall()

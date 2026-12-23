@@ -23,6 +23,7 @@ INTERNAL = Encounter(
     "71",
     " Saúde/Plano: A ",
     ClinicalRecord(RecordType.INTERNAL, date(2020, 12, 1), date(2025, 4, 9)),
+    encounter_id="101",
 )
 EXTERNAL = replace(
     INTERNAL,

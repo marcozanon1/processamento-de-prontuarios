@@ -27,6 +27,7 @@ ENCOUNTER = Encounter(
     "07",
     "Plano",
     ClinicalRecord(RecordType.INTERNAL, admission_date=date(2024, 1, 2)),
+    encounter_id="101",
 )
 OCR = Extraction(
     TEMPLATES[0], Reading("001", 12), Reading("987", 99), Reading("MARC0", 41), SCAN
@@ -282,3 +283,35 @@ def test_deleted_operator_preserves_history_and_report(
         assert store.history()[0]["operator_name"] == "MARCO TESTE"
         assert store.history()[0]["ocr_operator"] == "MARC0"
         assert store.productivity(ReportFilter()) == report
+
+
+def test_bulk_status_uses_current_verified_completions_and_open_issues(
+    pdf: PdfReading, tmp_path: Path
+) -> None:
+    database = tmp_path / "local.sqlite"
+    with open_store(database) as store:
+        batch = store.start_batch()
+        first = store.save_attempt(batch, pdf, DAY, OCR, ENCOUNTER)
+        assert store.transfer(first, pdf, ENCOUNTER, tmp_path) is TransferStatus.MOVED
+        for identifier in ("101", "102", "102", "103", "104"):
+            attempt = store.save_attempt(
+                batch, pdf, DAY, OCR, replace(ENCOUNTER, encounter_id=identifier)
+            )
+            store.add_issue(attempt, "review", "Revisar")
+        store.resolve_issue(store.issues()[-1]["id"])
+        store.save_attempt(batch, pdf, DAY, OCR, LookupIssue.UNAVAILABLE)
+        store.finish_batch(batch)
+    with open_store(database, read_only=True) as reader:
+        identifiers = ["101", "102", "104", "105"] * 10000
+        assert reader.encounter_status(identifiers) == ({"101"}, {"101", "102"})
+        assert reader.encounter_status(["103"]) == (set(), {"103"})
+        assert reader.encounter_status([]) == (set(), set())
+        with pytest.raises(sqlite3.OperationalError):
+            reader.start_batch()
+
+
+def test_missing_report_database_cannot_be_recreated(tmp_path: Path) -> None:
+    database = tmp_path / "missing.sqlite"
+    with pytest.raises(sqlite3.OperationalError), open_store(database, read_only=True):
+        pass
+    assert not database.exists()

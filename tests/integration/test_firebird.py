@@ -9,10 +9,12 @@ import pytest
 from firebird import driver  # type: ignore[import-untyped]
 
 from prontuarios.application.lookup import Encounter, LookupIssue, lookup_encounter
+from prontuarios.application.reports import ReportFilter
 from prontuarios.domain.dates import RecordType
 from prontuarios.domain.ocr import Extraction, Reading
 from prontuarios.domain.templates import TEMPLATES
 from prontuarios.infrastructure.firebird import (
+    ELIGIBLE_SQL,
     EXTERNAL_SQL,
     INTERNAL_SQL,
     ConnectionIssue,
@@ -31,7 +33,17 @@ def source(request: pytest.FixtureRequest) -> FirebirdSource:
 OCR = Extraction(
     TEMPLATES[0], Reading("123", 1), Reading("456", 2), Reading("TESTE", 4)
 )
-INTERNAL = ("I", 123, 456, "TESTE ", None, 10, "PLANO ", datetime(2025, 2, 3, 23, 59))
+INTERNAL = (
+    "I",
+    123,
+    456,
+    "TESTE ",
+    None,
+    10,
+    "PLANO ",
+    datetime(2025, 2, 3, 23, 59),
+    101,
+)
 EXTERNAL = (
     "E",
     "123 ",
@@ -41,6 +53,7 @@ EXTERNAL = (
     "10",
     "PLANO",
     date(2025, 2, 3),
+    102,
 )
 
 
@@ -113,14 +126,36 @@ def test_external_accounts_only_check_membership() -> None:
             INSERT INTO FCCTAEXT VALUES (8);
         """)
         pair = ("123", "456")
+        period = ("2025-02-03", "2025-02-04")
+        external = ELIGIBLE_SQL[RecordType.EXTERNAL]
+        assert db.execute(external, period).fetchall() == []
         assert db.execute(EXTERNAL_SQL, pair).fetchall() == []
         db.execute("INSERT INTO FCCTAEXT VALUES (7), (7)")
         assert len(db.execute(EXTERNAL_SQL, pair).fetchall()) == 1
 
-        # Distinct encounters can have identical projected fields.
+        assert len(db.execute(external, period).fetchall()) == 1
+
+        # Distinct encounters can have the same patient and registration.
         db.execute("INSERT INTO ATCABECATEND VALUES (3, 1, 'E', '2025-02-03')")
         db.execute("INSERT INTO RECADATE VALUES (3, '123', '456', 10, 7)")
         assert len(db.execute(EXTERNAL_SQL, pair).fetchall()) == 2
+        assert len(db.execute(external, period).fetchall()) == 2
+
+        db.executescript("""
+            CREATE TABLE RICADINT (ID_ATCABECATEND, PRONT, reg, conv);
+            INSERT INTO ATCABECATEND VALUES
+                (4, 1, 'I', '2025-02-02 23:59:59'),
+                (5, 1, 'I', '2025-02-03 00:00:00'),
+                (6, 1, 'I', '2025-02-03 23:59:59.9999'),
+                (7, 1, 'I', '2025-02-04 00:00:00'),
+                (8, 1, 'I', '2025-02-03 12:00:00');
+            INSERT INTO RICADINT VALUES
+                (2, '123', '001', 10), (4, '123', '002', 10),
+                (5, '123', '003', 10), (6, '123', '004', 10),
+                (7, '123', '005', 10), (8, '999', '006', 10);
+        """)
+        internal = db.execute(ELIGIBLE_SQL[RecordType.INTERNAL], period)
+        assert {row[0] for row in internal} == {5, 6}
 
 
 @pytest.mark.parametrize("internal", [True, False])
@@ -131,6 +166,7 @@ def test_same_low_confidence_ocr_for_both_types(
     cur.fetchmany.side_effect = [[INTERNAL], []] if internal else [[], [EXTERNAL]]
     result = lookup_encounter(OCR, source)
     assert isinstance(result, Encounter)
+    assert result.encounter_id == ("101" if internal else "102")
     assert result.patient_name == "TESTE"
     assert result.cpf == (None if internal else "00000000000")
     assert (result.insurance_code, result.insurance_name) == ("10", "PLANO")
@@ -182,6 +218,7 @@ def test_no_unique_result(
         (5, None),
         (6, None),
         (7, None),
+        (8, None),
     ],
 )
 def test_inconsistent_result(
@@ -270,3 +307,52 @@ def test_connection_diagnostics(
     assert "secret" not in str(caught.value)
     connect.assert_called_once()
     unused.assert_not_called()
+
+
+@pytest.mark.parametrize("kind", [None, RecordType.INTERNAL, RecordType.EXTERNAL])
+def test_bulk_snapshot(
+    source: FirebirdSource, connection: MagicMock, kind: RecordType | None
+) -> None:
+    cur = cursor(connection)
+    start = date(2025, 2, 3)
+    end = date(2025, 2, 28)
+    rows = {
+        RecordType.INTERNAL: (101, "001 ", "003", "TESTE ", "I", start),
+        RecordType.EXTERNAL: (
+            102,
+            "001",
+            "003",
+            "TESTE",
+            "E",
+            datetime(2025, 2, 28, 23, 59),
+        ),
+    }
+    kinds = [kind] if kind else list(RecordType)
+    cur.__iter__.side_effect = [iter([rows[k]]) for k in kinds]
+    result = source.eligible(ReportFilter((start, end), kind))
+    assert cur.execute.call_args_list == [
+        call(ELIGIBLE_SQL[k], (start, date(2025, 3, 1))) for k in kinds
+    ]
+    for item, selected in zip(result, kinds, strict=True):
+        assert item.encounter_id == str(rows[selected][0])
+        assert item.patient_name == "TESTE" and "TESTE" not in repr(item)
+        assert item.medical_record == "001" and item.registration == "003"
+        assert item.clinical.record_type is selected
+        assert item.clinical.filing_date == (
+            start if selected == RecordType.INTERNAL else end
+        )
+
+
+def test_bulk_discards_partial_result(
+    source: FirebirdSource, connection: MagicMock
+) -> None:
+    day = date(2025, 2, 3)
+    cur = cursor(connection)
+    cur.__iter__.side_effect = [
+        iter([(101, "001", "003", "TESTE", "I", day)]),
+        ConnectionError("secret"),
+    ]
+    with pytest.raises(FirebirdUnavailable) as caught:
+        source.eligible(ReportFilter((day, day)))
+    assert caught.value.issue is ConnectionIssue.NETWORK
+    assert "secret" not in str(caught.value)

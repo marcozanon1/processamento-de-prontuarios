@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from pathlib import Path
 from threading import Event
 
@@ -105,8 +106,14 @@ class Preview(PausableJob):
     item = Signal(object)
     failed = Signal()
 
-    def __init__(self, paths: list[Path], template: Template | None = None):
+    def __init__(
+        self,
+        paths: list[Path],
+        template: Template | None = None,
+        database: Path | None = None,
+    ):
         super().__init__()
+        self.database = database
         self.paths = paths
         self.template = template
         self.entries: list[Path | PdfError] = []
@@ -121,25 +128,31 @@ class Preview(PausableJob):
                     return
                 entries.append(entry)
             self.total.emit(len(entries))
-            for entry in entries:
-                if self.checkpoint():
-                    break
-                path = entry if isinstance(entry, Path) else entry.path
-                try:
-                    row = self.inspect_pdf(entry)
-                except OcrError:
-                    row = [path.name, "Falha no OCR. Confira o Tesseract e o idioma."]
-                except Exception:
-                    row = [path.name, "Erro ao analisar o arquivo"]
-                self.entries.append(
-                    entry if path in self.hashes else PdfError(path, row[1])
-                )
-                self.item.emit(row)
+            with open_store(self.database) if self.database else nullcontext() as store:
+                read = store.read_document if store else read_pdf
+                for entry in entries:
+                    if self.checkpoint():
+                        break
+                    path = entry if isinstance(entry, Path) else entry.path
+                    try:
+                        row = self.inspect_pdf(
+                            read(entry) if isinstance(entry, Path) else entry
+                        )
+                    except OcrError:
+                        row = [
+                            path.name,
+                            "Falha no OCR. Confira o Tesseract e o idioma.",
+                        ]
+                    except Exception:
+                        row = [path.name, "Erro ao analisar o arquivo"]
+                    self.entries.append(
+                        entry if path in self.hashes else PdfError(path, row[1])
+                    )
+                    self.item.emit(row)
         except Exception:
             self.failed.emit()
 
-    def inspect_pdf(self, entry: Path | PdfError) -> list[str]:
-        pdf = read_pdf(entry) if isinstance(entry, Path) else entry
+    def inspect_pdf(self, pdf: PdfReading | PdfError) -> list[str]:
         if isinstance(pdf, PdfError):
             return [pdf.path.name, pdf.reason]
         self.hashes[pdf.path] = pdf.sha256
@@ -226,7 +239,7 @@ class BatchJob(PausableJob):
                     processor = BatchProcessor(
                         store,
                         self.source,
-                        read_pdf,
+                        store.read_document,
                         self._recognize,
                     )
                     processor.run(

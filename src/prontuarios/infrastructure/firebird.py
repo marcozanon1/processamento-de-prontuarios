@@ -1,7 +1,7 @@
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from enum import Enum, auto
 from socket import gaierror
 
@@ -13,29 +13,52 @@ from prontuarios.application.lookup import (
     InvalidEncounter,
     LookupUnavailable,
 )
+from prontuarios.application.reports import EligibleEncounter, ReportFilter
 from prontuarios.domain.dates import ClinicalRecord, RecordType
 
-# Preserve the source joins. Fetch only the fields used to identify the encounter.
-INTERNAL_SQL = """
-SELECT CA.tp_atendimento, PA.pront, RI.reg, PA.nome, PA.CPF,
-       RI.conv, CONV.nome, CA.data_hora_entrada
+_INTERNAL_FROM = """
 FROM ATCABECATEND CA
 INNER JOIN RICADINT RI ON RI.ID_ATCABECATEND = CA.ID
 INNER JOIN RICADPAC PA ON PA.ID = CA.ID_RICADPAC
 INNER JOIN TBCONVEN CONV ON RI.conv = CONV.cod
-WHERE RI.PRONT = ? AND RI.reg = ?
 """
-
-EXTERNAL_SQL = """
-SELECT CA.tp_atendimento, PA.pront, RE.reg, PA.nome, PA.CPF,
-       RE.conv, CONV.nome, CA.data_hora_entrada
+_EXTERNAL_FROM = """
 FROM ATCABECATEND CA
 INNER JOIN RECADATE RE ON RE.ID_ATCABECATEND = CA.ID
 INNER JOIN RICADPAC PA ON PA.ID = CA.ID_RICADPAC
 INNER JOIN TBCONVEN CONV ON RE.conv = CONV.cod
-WHERE RE.PRONT = ? AND RE.reg = ?
+"""
+_ACCOUNT = """
   AND EXISTS (SELECT 1 FROM FCCTAEXT EXT WHERE EXT.MATRICULA = RE.matricula)
 """
+
+INTERNAL_SQL = f"""
+SELECT CA.tp_atendimento, PA.pront, RI.reg, PA.nome, PA.CPF,
+       RI.conv, CONV.nome, CA.data_hora_entrada, CA.ID
+{_INTERNAL_FROM}
+WHERE RI.PRONT = ? AND RI.reg = ?
+"""
+
+EXTERNAL_SQL = f"""
+SELECT CA.tp_atendimento, PA.pront, RE.reg, PA.nome, PA.CPF,
+       RE.conv, CONV.nome, CA.data_hora_entrada, CA.ID
+{_EXTERNAL_FROM}
+WHERE RE.PRONT = ? AND RE.reg = ? {_ACCOUNT}
+"""
+
+_PERIOD = "CA.data_hora_entrada >= ? AND CA.data_hora_entrada < ?"
+ELIGIBLE_SQL = {
+    RecordType.INTERNAL: f"""
+        SELECT CA.ID, PA.pront, RI.reg, PA.nome, CA.tp_atendimento, CA.data_hora_entrada
+        {_INTERNAL_FROM}
+        WHERE CA.tp_atendimento = 'I' AND RI.PRONT = PA.pront AND {_PERIOD}
+    """,
+    RecordType.EXTERNAL: f"""
+        SELECT CA.ID, PA.pront, RE.reg, PA.nome, CA.tp_atendimento, CA.data_hora_entrada
+        {_EXTERNAL_FROM}
+        WHERE CA.tp_atendimento = 'E' AND RE.PRONT = PA.pront AND {_PERIOD} {_ACCOUNT}
+    """,
+}
 
 
 class ConnectionIssue(Enum):
@@ -109,20 +132,23 @@ def _required(value: object) -> str:
     return str(value).strip()
 
 
-def _encounter(row: tuple[object, ...]) -> Encounter:
-    if len(row) != 8:
-        raise InvalidEncounter
-    kind, record, registration, name, cpf, code, insurance, entry = row
+def _clinical(kind: object, entry: object) -> ClinicalRecord:
     if not isinstance(entry, date):
         raise InvalidEncounter
     day = entry.date() if isinstance(entry, datetime) else entry
     match _required(kind):
         case "I":
-            clinical = ClinicalRecord(RecordType.INTERNAL, admission_date=day)
+            return ClinicalRecord(RecordType.INTERNAL, admission_date=day)
         case "E":
-            clinical = ClinicalRecord(RecordType.EXTERNAL, visit_date=day)
+            return ClinicalRecord(RecordType.EXTERNAL, visit_date=day)
         case _:
             raise InvalidEncounter
+
+
+def _encounter(row: tuple[object, ...]) -> Encounter:
+    if len(row) != 9:
+        raise InvalidEncounter
+    kind, record, registration, name, cpf, code, insurance, entry, identifier = row
     return Encounter(
         _required(record),
         _required(registration),
@@ -130,7 +156,8 @@ def _encounter(row: tuple[object, ...]) -> Encounter:
         (str(cpf).strip() or None) if cpf is not None else None,
         _required(code),
         _required(insurance),
-        clinical,
+        _clinical(kind, entry),
+        _required(identifier),
     )
 
 
@@ -200,6 +227,29 @@ class FirebirdSource:
                 cursor.execute(sql, (medical_record, registration))
                 rows.extend(cursor.fetchmany(2))
         return [_encounter(row) for row in rows]
+
+    def eligible(self, filters: ReportFilter) -> list[EligibleEncounter]:
+        if not filters.period:
+            raise ValueError("Informe o período de atendimento.")
+        start, end = filters.period
+        bounds = (start, end + timedelta(days=1))
+        encounters = []
+        with self._cursor() as cursor:
+            for kind, sql in ELIGIBLE_SQL.items():
+                if filters.record_type and filters.record_type != kind:
+                    continue
+                cursor.execute(sql, bounds)
+                for identifier, record, registration, name, code, entry in cursor:
+                    encounters.append(
+                        EligibleEncounter(
+                            _required(identifier),
+                            _required(record),
+                            _required(registration),
+                            _required(name),
+                            _clinical(code, entry),
+                        )
+                    )
+        return encounters
 
     def check_connection(self) -> None:
         """Test read access without fetching any patient data."""

@@ -89,4 +89,34 @@ PRAGMA user_version = 2;
 COMMIT;
 """
 
-SCHEMA = SCHEMA_V1 + MIGRATE_V2
+MIGRATE_V3 = """
+BEGIN IMMEDIATE;
+ALTER TABLE attempts ADD COLUMN encounter_id TEXT;
+CREATE INDEX attempts_encounter ON attempts(encounter_id);
+PRAGMA user_version = 3;
+COMMIT;
+"""
+
+SCHEMA_V2 = SCHEMA_V1 + MIGRATE_V2
+SCHEMA_V3 = SCHEMA_V2 + MIGRATE_V3
+
+MIGRATE_V4 = """
+BEGIN IMMEDIATE;
+CREATE TABLE mixed_alerts (
+    source TEXT PRIMARY KEY NOT NULL,
+    sha256 TEXT NOT NULL,
+    scanned_on TEXT,
+    pages INTEGER NOT NULL,
+    starts TEXT NOT NULL
+);
+CREATE TABLE split_parts (
+    source TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    scanned_on TEXT,
+    PRIMARY KEY (source, sha256)
+);
+PRAGMA user_version = 4;
+COMMIT;
+"""
+
+SCHEMA = SCHEMA_V3 + MIGRATE_V4

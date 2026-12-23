@@ -1,14 +1,17 @@
 import sqlite3
+import sys
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
+from weakref import proxy
 
-from PySide6.QtCore import QBuffer, QIODevice, Qt, Slot
+from PySide6.QtCore import QBuffer, QIODevice, Qt, QTimer, Slot
 from PySide6.QtGui import QCloseEvent, QIcon
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtPdfWidgets import QPdfView
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QFormLayout,
@@ -33,9 +36,11 @@ from prontuarios.domain.ocr import Extraction
 from prontuarios.domain.templates import TEMPLATES
 from prontuarios.infrastructure.connection_file import ConnectionFile
 from prontuarios.infrastructure.firebird import FirebirdSource
+from prontuarios.infrastructure.power import shutdown_windows
 from prontuarios.infrastructure.storage import LocalStore
 from prontuarios.infrastructure.transfer import TransferStatus
 from prontuarios.presentation.backups import BackupPanel
+from prontuarios.presentation.encounters import Encounters
 from prontuarios.presentation.jobs import (
     FIELD_NAMES,
     BatchJob,
@@ -43,6 +48,7 @@ from prontuarios.presentation.jobs import (
     Original,
     Preview,
 )
+from prontuarios.presentation.mixed import MixedRecords
 from prontuarios.presentation.reports import Reports
 from prontuarios.presentation.widgets import (
     APP_NAME,
@@ -110,7 +116,9 @@ class MainWindow(QMainWindow):
                 ("Pendências", "pending", self._pending),
                 ("Histórico", "history", self._history),
                 ("Relatórios", "reports", self._reports),
+                ("Atendimentos", "encounters", self._encounters),
                 ("Digitalizadores", "people", self._operators),
+                ("Verificação", "verify", self._verification),
                 ("Configurações", "settings", self._settings),
             ]
         ):
@@ -134,6 +142,12 @@ class MainWindow(QMainWindow):
         self.refresh()
         if self.store.transfers_to_check():
             self.reconcile()
+
+    def _verification(self, column: QVBoxLayout) -> None:
+        self.mixed = MixedRecords(self.store)
+        self.mixed.busy.connect(self._busy)
+        self.mixed.shutdown_requested.connect(self._start_shutdown)
+        column.addWidget(self.mixed)
 
     def _processing(self, column: QVBoxLayout) -> None:
         column.addWidget(
@@ -174,6 +188,23 @@ class MainWindow(QMainWindow):
         form = QFormLayout()
         form.addRow("Modelo da primeira página", self.template)
         area.addLayout(form)
+        self.shutdown = QCheckBox("Desligar o computador ao terminar o lote")
+        self.shutdown.setEnabled(sys.platform == "win32")
+        self.shutdown.setToolTip(
+            "Somente Windows. Aguarda 30 segundos e permite cancelar, "
+            "mesmo se houver pendências para revisão."
+        )
+        area.addWidget(self.shutdown)
+        self.countdown = QMessageBox(self)
+        self.countdown.setWindowTitle("Desligar computador")
+        self.countdown.setStandardButtons(QMessageBox.StandardButton.Cancel)
+        self.countdown.button(QMessageBox.StandardButton.Cancel).setText(
+            "Cancelar desligamento"
+        )
+        self.shutdown_timer = QTimer(self)
+        self.shutdown_timer.setInterval(1000)
+        self.shutdown_timer.timeout.connect(self._shutdown_tick)
+        self.countdown.finished.connect(self.shutdown_timer.stop)
         column.addWidget(card)
         self.summary = label("Nenhum arquivo selecionado", "subheading")
         column.addWidget(self.summary)
@@ -238,7 +269,9 @@ class MainWindow(QMainWindow):
         self.entries = []
         self.readings.clear()
         index = self.template.currentIndex()
-        self.preview = Preview(paths, TEMPLATES[index - 1] if index else None)
+        self.preview = Preview(
+            paths, TEMPLATES[index - 1] if index else None, self.store.database_path
+        )
         self.preview.total.connect(self._total)
         self.preview.item.connect(self._item)
         self.preview.failed.connect(self._failed)
@@ -259,6 +292,7 @@ class MainWindow(QMainWindow):
         self.progress_panel.show()
 
     def _busy(self, running: bool) -> None:
+        self.mixed.set_available(not running)
         for widget in (self.files, self.folder, self.template):
             widget.setEnabled(not running)
         job = self.preview or self.batch
@@ -477,6 +511,12 @@ class MainWindow(QMainWindow):
         self.reports = Reports(self.store.database_path)
         column.addWidget(self.reports)
 
+    def _encounters(self, column: QVBoxLayout) -> None:
+        # Avoid retaining the whole window until GC runs in a worker thread.
+        window = proxy(self)
+        self.encounters = Encounters(self.store.database_path, lambda: window.source)
+        column.addWidget(self.encounters)
+
     def _operators(self, column: QVBoxLayout) -> None:
         card, area = panel()
         area.addWidget(label("Novo digitalizador", "subheading"))
@@ -562,6 +602,7 @@ class MainWindow(QMainWindow):
 
     def refresh(self) -> None:
         self.reports.refresh()
+        self.encounters.invalidate()
         self._refresh_operators()
         self.history.setRowCount(0)
         rows = self.store.history()
@@ -846,6 +887,7 @@ class MainWindow(QMainWindow):
         self.password.clear()
         self.connection_status.setText("Testando conexão…")
         self.source = None
+        self.encounters.invalidate()
         self._set_connection_enabled(False)
         self.test_job = ConnectionTest(source)
         self.test_job.result.connect(self._tested)
@@ -854,6 +896,7 @@ class MainWindow(QMainWindow):
 
     def _forget_connection(self) -> None:
         self.source = None
+        self.encounters.invalidate()
         self.password.setPlaceholderText("")
         self.connection_status.setText(
             "Teste a conexão para salvá-la nesta conta do Windows."
@@ -908,12 +951,15 @@ class MainWindow(QMainWindow):
     def _running(self) -> bool:
         return bool(
             self.backups.job
+            or self.mixed.job
             or self.preview
             or self.test_job
             or self.original
             or self.batch
             or self.reports.query
             or self.reports.job
+            or self.encounters.query
+            or self.encounters.job
         )
 
     def closeEvent(self, event: QCloseEvent) -> None:
@@ -923,6 +969,8 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self.backups.timer.stop()
+        self.shutdown_timer.stop()
+        self.mixed.document.close()
         self.document.close()
         super().closeEvent(event)
 
@@ -959,24 +1007,32 @@ class MainWindow(QMainWindow):
         self._launch([Path(row["source"])], review)
 
     def _launch(
-        self, entries: list[Path | PdfError], review: Review | None = None
+        self,
+        entries: list[Path | PdfError],
+        review: Review | None = None,
     ) -> None:
         if self.preview or self.batch or self.test_job:
             return
         root = self.store.settings()["destination_root"]
         if not root or not Path(root).is_absolute() or not self.source:
-            self.group.button(5).click()
+            self.group.button(7).click()
             self.connection_status.setText(
                 "Salve uma pasta de destino absoluta."
                 if not root or not Path(root).is_absolute()
                 else "Teste a conexão com o Firebird."
             )
             return
+        message = f"Processar {len(entries)} documento(s) para {root}?"
+        if not review and self.shutdown.isChecked():
+            message += (
+                "\nO computador será desligado após o lote, mesmo com pendências. "
+                "Salve seu trabalho nos outros programas."
+            )
         answer = QMessageBox.question(
             self,
             "Confirmar movimentação",
-            f"Processar {len(entries)} documento(s) para {root}?\n\n"
-            "Os PDFs validados serão removidos da origem após a verificação da cópia.",
+            message + "\n\nOs PDFs validados serão removidos da origem "
+            "após a verificação da cópia.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -1102,3 +1158,38 @@ class MainWindow(QMainWindow):
         elif job.cancelled:
             self._set_summary("Lote interrompido · " + self.summary.text())
         self._busy(False)
+        if job.entries and not job.review and self.shutdown.isChecked():
+            self.shutdown.setChecked(False)
+            if (
+                not job.error
+                and not job.cancelled
+                and len(self.completed_rows) == len(job.entries)
+            ):
+                self._start_shutdown("Lote concluído.")
+
+    def _start_shutdown(self, message: str) -> None:
+        self.shutdown_message = message
+        self.shutdown_seconds = 30
+        self.countdown.setText(f"{message} Desligamento em 30 segundos.")
+        self.countdown.open()
+        self.shutdown_timer.start()
+
+    def _shutdown_tick(self) -> None:
+        if not self.shutdown_timer.isActive():
+            return
+        if self._running():
+            self.countdown.setText("Aguardando as demais operações para desligar…")
+            return
+        self.shutdown_seconds -= 1
+        if self.shutdown_seconds:
+            self.countdown.setText(
+                f"{self.shutdown_message} Desligamento em "
+                f"{self.shutdown_seconds} segundos."
+            )
+            return
+        self.shutdown_timer.stop()
+        self.countdown.close()
+        if not shutdown_windows():
+            QMessageBox.warning(
+                self, "Desligamento", "O Windows não pôde desligar o computador."
+            )

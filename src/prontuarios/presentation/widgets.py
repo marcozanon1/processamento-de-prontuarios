@@ -29,7 +29,7 @@ background:transparent;font-weight:500;}
 #heading {font-size:27px;font-weight:700;}
 #subheading {font-size:17px;font-weight:600;}
 #muted {color:#526a7e;}
-#panel, QTableWidget {background:white;border:1px solid #dbe4eb;border-radius:10px;}
+#panel, QTableView {background:white;border:1px solid #dbe4eb;border-radius:10px;}
 QPushButton {font-weight:600;background:white;border:1px solid #cbd8df;
 border-radius:7px;padding:9px 14px;}
 QPushButton:hover {background:#e8f3f4;}
@@ -43,7 +43,7 @@ QDateEdit:disabled {background:#f4f7fa;color:#718392;}
 QLineEdit:focus,QSpinBox:focus,QComboBox:focus {border-color:#08776e;}
 QHeaderView::section {background:#e9f0f5;border:none;padding:11px;
 color:#42596a;font-weight:600;}
-QTableWidget {selection-background-color:#d6f2ed;selection-color:#193748;
+QTableView {selection-background-color:#d6f2ed;selection-color:#193748;
 alternate-background-color:#f6f9fc;}
 QProgressBar {background:#dce6ed;border:none;border-radius:3px;max-height:6px;}
 QProgressBar::chunk {background:#0a9386;border-radius:3px;}
@@ -72,6 +72,8 @@ def icon(name: str, color: str = "#d1e6ec", size: int = 22) -> QIcon:
         "pending": "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 7v6m0 3v1",
         "history": "M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2",
         "reports": "M3 3v18h18M8 16v-5m5 5V5m5 11V8",
+        "verify": "M16 16l5 5M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M7 10l2 2 4-4",
+        "encounters": "M8 4H5v17h14V4h-3M9 2h6v4H9zM8 13l3 3 5-6",
         "people": "M9 4a4 4 0 1 0 0 8a4 4 0 1 0 0-8M2 21v-2a7 5 0 0 1 14 0v2M16 5a4 4 0 0 1 0 7m2 3q4 1 4 6",  # noqa: E501
         "settings": "M3 6h4m4 0h10M3 18h10m4 0h4M9 4a2 2 0 1 0 0 4a2 2 0 1 0 0-4M15 16a2 2 0 1 0 0 4a2 2 0 1 0 0-4",  # noqa: E501
         "folder": "M2 6q0-2 2-2h5l3 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2ZM2 10h20",

@@ -16,6 +16,7 @@ class Encounter:
     insurance_code: str
     insurance_name: str
     clinical: ClinicalRecord
+    encounter_id: str
 
 
 class LookupIssue(StrEnum):

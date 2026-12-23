@@ -173,3 +173,84 @@ def test_ambulatory_form_with_shifted_fields_and_operator_line() -> None:
     assert result.medical_record and result.medical_record.text == "001234"
     assert result.registration and result.registration.text == "789012"
     assert result.operator and result.operator.text == "ANA TESTE"
+
+
+def test_mixed_headers_real_ocr(tmp_path: Path) -> None:
+    import pypdfium2 as pdfium  # type: ignore[import-untyped]
+
+    from prontuarios.infrastructure.ocr import check_patients
+    from prontuarios.infrastructure.pdf import read_pdf
+
+    path = tmp_path / "headers.pdf"
+    # Build the PDF with PDFium to avoid requiring a desktop session.
+    with pdfium.PdfDocument.new() as doc:
+        for number in ["001", "001", "", "002", "002", ""]:
+            page_obj = doc.new_page(600, 900)
+            canvas = np.full((1800, 1200, 3), 255, np.uint8)
+            if number:
+                cv2.putText(
+                    canvas,
+                    "Prontuario: " + number,
+                    (75, 150),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    1.5,
+                    (0, 0, 0),
+                    3,
+                )
+            cv2.putText(
+                canvas,
+                "Prontuario: 999",
+                (75, 900),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                1.5,
+                (0, 0, 0),
+                3,
+            )
+            bitmap = pdfium.PdfBitmap.new_native(1200, 1800, pdfium.raw.FPDFBitmap_BGR)
+            bitmap.to_numpy()[:] = canvas
+            image = pdfium.PdfImage.new(doc)
+            image.set_bitmap(bitmap)
+            image.set_matrix(pdfium.PdfMatrix().scale(600, 900))
+            page_obj.insert_obj(image)
+            page_obj.gen_content()
+            page_obj.close()
+        doc.save(path)
+    pdf = read_pdf(path)
+    assert isinstance(pdf, PdfReading)
+    from unittest.mock import patch
+
+    with patch("prontuarios.infrastructure.ocr.following_headers") as headers:
+        extract(pdf)
+        headers.assert_not_called()
+    assert check_patients(pdf) == (4,)
+
+
+@pytest.mark.parametrize("index", range(4))
+def test_mixed_check_uses_each_layout_without_field_labels(index: int) -> None:
+    from prontuarios.domain.ocr import normalize_title
+    from prontuarios.domain.templates import TEMPLATES as measured
+    from prontuarios.infrastructure.ocr import _header
+
+    template = measured[index]
+    # A cropped third of a 1200 x 1680 page. Only the layout identifies the numbers.
+    image = np.full((560, 1200), 255, np.uint8)
+    cv2.putText(
+        image,
+        normalize_title(template.title).upper(),
+        (292, 112),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.78,
+        0,
+        2,
+        cv2.LINE_AA,
+    )
+    for region, value in (
+        (template.medical_record, "001234"),
+        (template.registration, "789012"),
+    ):
+        x = int(600 * (region.left + region.right)) - 38
+        y = int(840 * (region.top + region.bottom)) + 7
+        cv2.putText(
+            image, value, (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.62, 0, 1, cv2.LINE_AA
+        )
+    assert _header(image) == ("001234", "789012")

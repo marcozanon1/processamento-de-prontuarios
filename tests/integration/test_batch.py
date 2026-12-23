@@ -32,10 +32,12 @@ INTERNAL = Encounter(
     "1",
     "PLANO",
     ClinicalRecord(RecordType.INTERNAL, admission_date=date(2025, 4, 3)),
+    encounter_id="101",
 )
 EXTERNAL = replace(
     INTERNAL,
     registration="67",
+    encounter_id="102",
     clinical=ClinicalRecord(RecordType.EXTERNAL, visit_date=date(2024, 12, 25)),
 )
 
@@ -270,6 +272,7 @@ def test_unverified_destination_never_marks_completion(tmp_path: Path) -> None:
         assert len(store.transfers_to_check()) == 1
         assert len(store.issues()) == 1
         assert not store.hashes_for("123", "45")
+        assert store.encounter_status(["101"]) == (set(), {"101"})
         assert target.exists()
 
 

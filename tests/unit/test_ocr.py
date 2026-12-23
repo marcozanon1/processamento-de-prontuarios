@@ -104,3 +104,23 @@ def test_numeric_ocr_preserves_zeros_and_rejects_mixed_readings(text: str) -> No
         assert result == (
             Reading("00123", 90) if text == "00123" else Reading("", None)
         )
+
+
+def test_changes_require_comparable_numbers() -> None:
+    from prontuarios.domain.ocr import header_identity, patient_changes
+
+    headers = [
+        "Prontuário: 001 Registro 89",
+        "",
+        "Prontuario: O02 Registro: 89",
+        "Pront. 001 Reg. 90",
+        "Prontuario 002",
+        "",
+        "Prontuario 002",
+        "Prontuario: 12A",
+        "Prontuario 001",
+    ]
+    assert patient_changes(map(header_identity, headers)) == (5, 9)
+    assert patient_changes([("", "01"), ("", ""), ("", "02")]) == (3,)
+    assert header_identity("Prontuario: 12-03 Registro 01B") == ("", "")
+    assert header_identity("Prontuario 1 Prontuario 2") == ("", "")

@@ -1,5 +1,6 @@
 import re
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -77,3 +78,39 @@ class Extraction:
         if not self.operator or not self.operator.text.strip():
             issues.append("operator")
         return tuple(issues)
+
+
+type Identity = tuple[str, str]
+
+
+def header_identity(text: str) -> Identity:
+    """Only accept unambiguous, labelled, whole numbers."""
+    plain = unicodedata.normalize("NFKD", text.casefold())
+    plain = "".join(char for char in plain if not unicodedata.combining(char))
+
+    def number(label: str) -> str:
+        values = set(
+            re.findall(
+                rf"\b(?:{label})\b[.\s:#-]*(?:n[o°]?\s*)?([0-9]+)\b(?![./-]\d)", plain
+            )
+        )
+        return values.pop() if len(values) == 1 else ""
+
+    return number("prontuario|pront"), number("registro|reg")
+
+
+def patient_changes(headers: Iterable[Identity]) -> tuple[int, ...]:
+    record = registration = ""
+    changes = []
+    for page, (current, visit) in enumerate(headers, 1):
+        # A patient can have several visits. Prefer the patient number.
+        if record and current:
+            changed = record != current
+        else:
+            changed = bool(registration and visit and registration != visit)
+        if changed:
+            changes.append(page)
+            record = registration = ""
+        record = current or record
+        registration = visit or registration
+    return tuple(changes)

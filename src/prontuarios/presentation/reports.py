@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 
 from prontuarios.application.reports import ProductivityReport, ReportFilter
 from prontuarios.domain.dates import RecordType
-from prontuarios.infrastructure.report_pdf import export_pdf
+from prontuarios.infrastructure.report_pdf import Report, export_pdf
 from prontuarios.infrastructure.storage import open_store
 from prontuarios.presentation.widgets import Table, button, label, panel
 
@@ -36,7 +36,7 @@ class ReportJob(QThread):
 
 
 class ExportJob(QThread):
-    def __init__(self, report: ProductivityReport, path: Path):
+    def __init__(self, report: Report, path: Path):
         super().__init__()
         self.report = report
         self.path = path
@@ -58,13 +58,77 @@ def selected_date(edit: QDateEdit) -> date:
     return date(value.year(), value.month(), value.day())
 
 
-class Reports(QWidget):
-    def __init__(self, database: Path):
+class ReportPage(QWidget):
+    def __init__(self, database: Path, export_label: str, filename: str):
         super().__init__()
         self.database = database
+        self.filename = filename
+        self.job: ExportJob | None = None
+        self.export_report: Report | None = None
+        self.bottom = QHBoxLayout()
+        self.status = label("")
+        self.bottom.addWidget(self.status, 1)
+        self.export = button(export_label, primary=True)
+        self.export.setEnabled(False)
+        self.bottom.addWidget(self.export)
+        self.export.clicked.connect(self.save)
+
+    def add_filters(self, filters: QHBoxLayout) -> None:
+        today = QDate.currentDate()
+        self.start = QDateEdit(today.addDays(1 - today.day()))
+        self.end = QDateEdit(today)
+        for title, edit in (("De", self.start), ("Até", self.end)):
+            edit.setDisplayFormat("dd/MM/yyyy")
+            edit.setLocale(QLocale("pt_BR"))
+            edit.setCalendarPopup(True)
+            edit.setKeyboardTracking(False)
+            filters.addWidget(label(title))
+            filters.addWidget(edit)
+        self.kind = QComboBox()
+        self.kind.addItem("Todos")
+        for kind in RecordType:
+            self.kind.addItem(kind.value.capitalize(), kind.value)
+        filters.addWidget(label("Tipo"))
+        filters.addWidget(self.kind)
+
+    def enable_export(self, report: Report | None) -> None:
+        self.export_report = report
+        self.export.setEnabled(report is not None and not self.job)
+
+    def save(self) -> None:
+        report = self.export_report
+        if not report or self.job:
+            return
+        filename, _ = QFileDialog.getSaveFileName(
+            self,
+            "Exportar relatório",
+            self.filename,
+            "PDF (*.pdf)",
+            options=QFileDialog.Option.DontConfirmOverwrite,
+        )
+        if not filename or report is not self.export_report:
+            return
+        if not filename.lower().endswith(".pdf"):
+            filename += ".pdf"
+        self.job = ExportJob(report, Path(filename))
+        self.export.setEnabled(False)
+        self.status.setText("Exportando PDF…")
+        self.job.finished.connect(self.finished)
+        self.job.start()
+
+    def finished(self) -> None:
+        assert self.job
+        self.status.setText(self.job.message)
+        self.job.deleteLater()
+        self.job = None
+        self.enable_export(self.export_report)
+
+
+class Reports(ReportPage):
+    def __init__(self, database: Path):
+        super().__init__(database, "Exportar PDF", "produtividade.pdf")
         self.query: ReportJob | None = None
         self.requested: ReportFilter | None = None
-        self.job: ExportJob | None = None
         self.report: ProductivityReport | None = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -77,23 +141,9 @@ class Reports(QWidget):
         self.period = QComboBox()
         self.period.addItems(["Todo o período", "Personalizado"])
         filters.addWidget(self.period)
-        today = QDate.currentDate()
-        self.start = QDateEdit(today.addDays(1 - today.day()))
-        self.end = QDateEdit(today)
-        for title, edit in (("De", self.start), ("Até", self.end)):
-            edit.setDisplayFormat("dd/MM/yyyy")
-            edit.setLocale(QLocale("pt_BR"))
-            edit.setCalendarPopup(True)
-            edit.setKeyboardTracking(False)
-            filters.addWidget(label(title))
-            filters.addWidget(edit)
-            edit.dateChanged.connect(self.refresh)
-        self.kind = QComboBox()
-        self.kind.addItem("Todos")
-        for kind in RecordType:
-            self.kind.addItem(kind.value.capitalize(), kind.value)
-        filters.addWidget(label("Tipo"))
-        filters.addWidget(self.kind)
+        self.add_filters(filters)
+        self.start.dateChanged.connect(self.refresh)
+        self.end.dateChanged.connect(self.refresh)
         controls.addLayout(filters)
         layout.addWidget(box)
         counts = QHBoxLayout()
@@ -112,13 +162,7 @@ class Reports(QWidget):
         layout.addWidget(self.table, 1)
         self.note = label("")
         layout.addWidget(self.note)
-        bottom = QHBoxLayout()
-        self.status = label("")
-        bottom.addWidget(self.status, 1)
-        self.export = button("Exportar PDF", primary=True)
-        bottom.addWidget(self.export)
-        layout.addLayout(bottom)
-        self.export.clicked.connect(self.save)
+        layout.addLayout(self.bottom)
         self.kind.currentIndexChanged.connect(self.refresh)
         self.period.currentIndexChanged.connect(self.refresh)
 
@@ -139,7 +183,7 @@ class Reports(QWidget):
         kind = self.kind.currentData()
         self.table.setRowCount(0)
         self.report = None
-        self.export.setEnabled(False)
+        self.enable_export(None)
         if not self.job:
             self.status.clear()
         for count in self.counts:
@@ -193,32 +237,4 @@ class Reports(QWidget):
             if self.report.rows
             else "Nenhum prontuário concluído para estes filtros."
         )
-        self.export.setEnabled(bool(self.report.rows) and not self.job)
-
-    def save(self) -> None:
-        report = self.report
-        if not report or not report.rows or self.job:
-            return
-        filename, _ = QFileDialog.getSaveFileName(
-            self,
-            "Exportar relatório",
-            "produtividade.pdf",
-            "PDF (*.pdf)",
-            options=QFileDialog.Option.DontConfirmOverwrite,
-        )
-        if not filename:
-            return
-        if not filename.lower().endswith(".pdf"):
-            filename += ".pdf"
-        self.job = ExportJob(report, Path(filename))
-        self.export.setEnabled(False)
-        self.status.setText("Exportando PDF…")
-        self.job.finished.connect(self.finished)
-        self.job.start()
-
-    def finished(self) -> None:
-        assert self.job
-        self.status.setText(self.job.message)
-        self.job.deleteLater()
-        self.job = None
-        self.export.setEnabled(bool(self.report and self.report.rows))
+        self.enable_export(self.report if self.report.rows else None)

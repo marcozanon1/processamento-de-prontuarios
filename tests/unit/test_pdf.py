@@ -124,3 +124,103 @@ def test_unavailable_creation_time_preserves_pdf(tmp_path: Path) -> None:
         result = read_pdf(path)
     assert isinstance(result, PdfReading)
     assert result.creation_date is None
+
+
+def test_split_moves_original_and_appends_final_page_once(tmp_path: Path) -> None:
+    from prontuarios.application.documents import SplitRequest
+    from prontuarios.infrastructure.pdf import (
+        discover_pdfs,
+        following_headers,
+        split_pdf,
+    )
+
+    path = tmp_path / "source.pdf"
+    original = make_pdf("1 0 0", "0 1 0", "0 0 1", "1 0 1", "0 0 0")
+    path.write_bytes(original)
+    request = SplitRequest(sha256(original).hexdigest(), (3, 4))
+    parts = split_pdf(path, request, lambda _: None)
+    assert not path.exists()
+    assert (tmp_path / "Originais SAME" / path.name).read_bytes() == original
+    assert (
+        [p.path for p in parts]
+        == list(discover_pdfs([tmp_path]))
+        == [tmp_path / f"source-parte-{number:03}.pdf" for number in range(1, 4)]
+    )
+    assert [p.pages for p in parts] == [3, 2, 2]
+    for part, color in zip(
+        parts, [b"\xff\0\0", b"\0\0\xff", b"\xff\0\xff"], strict=True
+    ):
+        pdf = read_pdf(part.path)
+        assert isinstance(pdf, PdfReading)
+        assert pdf.sha256 == part.sha256 and pdf.page_count == part.pages
+        assert pdf.first_page.rgb[:3] == color
+        assert pdf.last_page.rgb[:3] == b"\0\0\0"
+        if part.pages == 3:
+            middle, last = following_headers(pdf)
+            assert middle.rgb[:3] == b"\0\xff\0"
+            assert middle.height == last.height == pdf.first_page.height // 3
+    for starts in [(), (1,), (5,), (4, 3), (2, 2)]:
+        with pytest.raises(ValueError):
+            SplitRequest(request.digest, starts).ranges(5)
+    path.write_bytes(b"changed")
+    with pytest.raises(ValueError):
+        split_pdf(path, request, lambda _: None)
+
+
+def test_failed_split_does_not_expose_partial_batch(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from prontuarios.application.documents import SplitRequest
+    from prontuarios.infrastructure.pdf import discover_pdfs, split_pdf
+
+    path = tmp_path / "source.pdf"
+    original = make_pdf("1 0 0", "0 1 0", "0 0 1")
+    path.write_bytes(original)
+    with patch("os.fsync", side_effect=[None, OSError]), pytest.raises(OSError):
+        split_pdf(
+            path, SplitRequest(sha256(original).hexdigest(), (2,)), lambda _: None
+        )
+    assert path.read_bytes() == original
+    assert list(discover_pdfs([tmp_path])) == [path]
+
+
+@pytest.mark.parametrize(
+    "existing", ["Originais SAME/source.pdf", "source-parte-002.pdf"]
+)
+def test_split_refuses_collisions(tmp_path: Path, existing: str) -> None:
+    from prontuarios.application.documents import SplitRequest
+    from prontuarios.infrastructure.pdf import split_pdf
+
+    path = tmp_path / "source.pdf"
+    original = make_pdf("1 0 0", "0 1 0", "0 0 1")
+    path.write_bytes(original)
+    occupied = tmp_path / existing
+    occupied.parent.mkdir(exist_ok=True)
+    occupied.write_bytes(b"existing")
+    with pytest.raises(FileExistsError):
+        split_pdf(
+            path, SplitRequest(sha256(original).hexdigest(), (2,)), lambda _: None
+        )
+    assert path.read_bytes() == original
+    assert occupied.read_bytes() == b"existing"
+    assert not (tmp_path / "source-parte-001.pdf").exists()
+
+
+def test_split_keeps_source_if_registration_fails(tmp_path: Path) -> None:
+    from prontuarios.application.documents import Part, SplitRequest
+    from prontuarios.infrastructure.pdf import split_pdf
+
+    archive = tmp_path / "Originais SAME"
+    archive.mkdir()
+    path = tmp_path / "source.pdf"
+    original = make_pdf("1 0 0", "0 1 0", "0 0 1")
+    path.write_bytes(original)
+
+    def fail(parts: list[Part]) -> None:
+        assert all(part.path.is_file() for part in parts)
+        assert (archive / path.name).read_bytes() == original
+        raise RuntimeError
+
+    with pytest.raises(RuntimeError):
+        split_pdf(path, SplitRequest(sha256(original).hexdigest(), (2,)), fail)
+    assert path.read_bytes() == original

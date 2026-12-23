@@ -10,6 +10,7 @@ O **SAME digital** lê PDFs digitalizados, confere os números de prontuário e 
 | Preparar o trabalho de hoje | [Ao abrir o programa](#ao-abrir-o-programa) |
 | Arquivar documentos | [Processar um lote](#processar-um-lote) |
 | Corrigir uma leitura ou resolver uma falha | [Revisar pendências](#revisar-pendências) · [Problemas comuns](#problemas-comuns) |
+| Conferir atendimentos e exportar pendentes | [Atendimentos](#atendimentos) |
 | Consultar totais e gerar um PDF | [Relatórios de produtividade](#relatórios-de-produtividade) |
 | Proteger ou recuperar o histórico | [Backup e restauração](#backup-e-restauração) |
 | Desenvolver, testar ou gerar o instalador | [Guia técnico para programadores](#guia-técnico-para-programadores) |
@@ -47,13 +48,15 @@ Configure o [backup e a recuperação da chave](#backup-e-restauração) antes d
 Um lote é o conjunto de PDFs que você seleciona de uma vez. Para o primeiro teste, comece com uma cópia de um PDF fictício.
 
 1. Abra **Processamento**. Em **Modelo da primeira página**, deixe **Identificação automática** para arquivos de modelos diferentes. Se todos seguirem o mesmo modelo, você também pode escolhê-lo na lista.
-2. Clique em **Selecionar PDFs** para escolher arquivos individuais ou em **Selecionar pasta** para incluir também os PDFs das subpastas.
+2. Clique em **Selecionar PDFs** para escolher um ou vários arquivos de uma vez (Ctrl ou Shift) ou em **Selecionar pasta** para incluir também os PDFs das subpastas.
 3. Aguarde a prévia e confira os arquivos e os números lidos. Até aqui, os PDFs permanecem na origem.
-4. Clique em **Processar lote**. Na janela **Confirmar movimentação**, confira a quantidade de documentos e a pasta de destino antes de confirmar.
+4. Se quiser desligar o computador ao final, marque **Desligar o computador ao terminar o lote** no Windows. Salve o trabalho dos outros programas. Clique em **Processar lote**. Na janela **Confirmar movimentação**, confira a quantidade de documentos e a pasta de destino antes de confirmar.
 
    > **Ao confirmar, você autoriza a movimentação.** Para cada documento aprovado, o programa confere a cópia no destino antes de remover o PDF da origem. Se a pasta estiver errada, escolha **Não** e corrija a configuração.
 
 5. Acompanhe o resultado na tabela. Em **Histórico**, confira cada tentativa. A coluna **Paciente** mostra o nome confirmado ou um travessão quando indisponível. **Movido** indica arquivamento e **Registro atualizado** indica substituição da conclusão local. Consulte **Pendências** para revisar falhas.
+
+O desligamento é opcional e vale para um lote. Após o processamento de todos os arquivos, mesmo se houver pendências, o programa aguarda as demais operações e permite **Cancelar desligamento** durante 30 segundos. A prévia, as revisões individuais, os lotes encerrados antes do fim e as falhas gerais do lote não iniciam a contagem.
 
 O programa consulta o atendimento para definir se o documento é interno ou externo. Ele organiza as pastas por tipo, ano e mês da internação ou do atendimento. Por exemplo, um atendimento externo de 9 de abril de 2025 fica em `externo\2025\4` dentro da pasta de destino.
 
@@ -72,6 +75,23 @@ Se o PDF for idêntico ao arquivado e o par de identificadores coincidir, confir
 3. Compare os dois números com o PDF. Digite somente algarismos, incluindo os zeros iniciais, ou deixe o campo vazio para o programa tentar ler novamente.
 4. Confira o **Digitalizador**, a pessoa que digitalizou o documento. Se faltar um nome, abra **Digitalizadores**, digite o nome e clique em **Cadastrar**. Volte à pendência e selecione o nome correto. Quando disponível, **Salvar digitalizador** corrige apenas o nome associado ao registro e preserva o texto lido originalmente.
 5. Quando tiver certeza dos dados, clique em **Revalidar e mover** e confira o destino. O programa verifica o arquivo original e consulta o atendimento novamente antes de arquivar.
+
+### Separar prontuários misturados
+
+A tela **Verificação** funciona sem conexão com o Firebird ou destino de arquivamento. **Processamento** não verifica mudanças de paciente. Para fazer essa conferência, use **Verificação** antes de selecionar o lote.
+
+No Windows, marque **Desligar o computador ao terminar a verificação** antes de selecionar os PDFs ou durante a análise. Salve o trabalho dos outros programas. Se todos os PDFs forem verificados, mesmo com alertas, o aplicativo aguarda as outras operações e oferece 30 segundos para cancelar. Uma interrupção, uma seleção vazia ou uma falha de leitura cancela o desligamento. A opção vale para uma verificação e é independente da opção de Processamento.
+
+Em cada página, o programa procura no terço superior os modelos de Internação, Radiologia, Hemodinâmica e Ambulatorial. Lê prontuário e registro nas posições do modelo identificado. Se faltar algum número ou o modelo não for reconhecido, tenta ler os campos pelos rótulos. Um campo ilegível ou ausente não indica, sozinho, mudança de paciente. O OCR pode falhar, especialmente em cabeçalhos sem rótulos ou girados.
+
+1. Em **Verificação**, escolha **Selecionar PDFs** ou **Selecionar pasta**. Após a análise, dê dois cliques na linha com alerta para abrir o PDF. Use **Alertas salvos** para retomar a conferência após reiniciar. A primeira página suspeita abre no visualizador. Use **Ir para** para ver os outros avisos e confira também as páginas anteriores.
+2. Se o PDF for de um só paciente, escolha **Descartar alerta**. O PDF fica na origem.
+3. Para separar, ajuste **Inícios dos novos prontuários**. Informe a primeira página de cada novo prontuário, em ordem crescente, separando os números por vírgula. Por exemplo, em um PDF de 10 páginas, `3, 7` separa as páginas 1–2, 3–6 e 7–9. Cada parte recebe a página 10 uma única vez.
+4. Confira se a última folha identifica apenas o digitalizador. Se houver dados clínicos nela, não confirme a divisão. Clique em **Confirmar cortes e dividir**, confira os números e confirme. Repita para cada PDF sinalizado.
+
+As partes ficam na pasta de origem e herdam a data de digitalização. Por exemplo, ao dividir `arquivo.pdf`, o programa salva `arquivo-parte-001.pdf`, `arquivo-parte-002.pdf` e assim por diante. Ele move o original, sem alterar seu conteúdo, para a subpasta `Originais SAME`, criada se necessário. Se algum nome já existir, confira os arquivos antes de tentar novamente. Nenhum arquivo é sobrescrito.
+
+Ao selecionar a pasta de origem em **Processamento** ou **Verificação**, a busca ignora a subpasta `Originais SAME`. Reserve esse nome para os originais. A verificação e a divisão não criam lotes ou pendências. Se houver interrupção, preserve as cópias e confira as partes antes de repetir. Não selecione arquivos de uma pasta `incompleto`.
 
 ### Excluir um digitalizador
 
@@ -95,6 +115,14 @@ Em **Digitalizadores**, selecione o nome na lista e clique em **Excluir digitali
 3. Com resultados na tela, clique em **Exportar PDF**. Escolha uma pasta protegida e um nome de arquivo novo. O relatório contém os nomes dos digitalizadores e os totais, sem identificação dos pacientes.
 
 **Por que o total pode ser diferente do histórico?** O histórico registra cada tentativa. O relatório conta cada documento concluído uma única vez, com o nome corrigido quando houver. O período usa a data de criação do PDF de origem. Se ela faltar, o programa usa a data de processamento e indica quantos documentos precisaram dessa substituição.
+
+### Atendimentos
+
+1. Com o Firebird configurado, abra **Atendimentos**. Informe as datas inicial e final, escolha **Interno**, **Externo** ou **Todos** e clique em **Consultar**. O período inclui os dois dias e usa a data de internação para internos e de atendimento para externos.
+2. Confira o total e o percentual de atendimentos digitalizados. Cada atendimento conta uma vez. **Digitalizado** indica arquivamento confirmado pelo aplicativo. **Em revisão** indica uma ocorrência aberta ou transferência incerta vinculada ao atendimento, sem arquivamento confirmado. **Pendente** indica que nenhuma dessas condições foi encontrada. Um documento sem atendimento confirmado no Firebird continua na tela **Pendências** sem alterar a contagem de revisões.
+3. Busque pelo nome, registro ou prontuário e filtre pelo status. Esses filtros alteram apenas as linhas visíveis. **Exportar pendentes em PDF** inclui todos os pendentes do período e tipo consultados. **O PDF identifica pacientes.** Salve-o em pasta protegida com um nome novo.
+
+Use **Consultar** para atualizar os resultados. Se a consulta falhar, a tela limpa os totais e bloqueia a exportação. Confira a conexão e tente novamente. O acompanhamento considera apenas os arquivamentos registrados nesta base pelo aplicativo desde o início do uso da funcionalidade. Arquivos antigos em pastas não entram na comparação.
 
 ### Backup e restauração
 

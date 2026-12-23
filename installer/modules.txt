@@ -18,6 +18,7 @@ infrastructure/connection_file.py
 infrastructure/firebird.py
 infrastructure/ocr.py
 infrastructure/pdf.py
+infrastructure/power.py
 infrastructure/report_pdf.py
 infrastructure/schema.py
 infrastructure/storage.py
@@ -25,7 +26,9 @@ infrastructure/transfer.py
 main.py
 presentation/__init__.py
 presentation/backups.py
+presentation/encounters.py
 presentation/jobs.py
+presentation/mixed.py
 presentation/reports.py
 presentation/widgets.py
 presentation/window.py

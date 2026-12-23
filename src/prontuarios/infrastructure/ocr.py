@@ -1,5 +1,5 @@
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 
 import cv2
 import numpy as np
@@ -8,13 +8,16 @@ from numpy.typing import NDArray
 from prontuarios.domain.ocr import (
     Extraction,
     IdentifierVariant,
+    Identity,
     Reading,
     Region,
     Template,
+    header_identity,
     normalize_title,
+    patient_changes,
 )
 from prontuarios.domain.templates import TEMPLATES
-from prontuarios.infrastructure.pdf import PageImage, PdfReading
+from prontuarios.infrastructure.pdf import PageImage, PdfReading, following_headers
 
 type Image = NDArray[np.uint8]
 TESSERACT = "tesseract"
@@ -245,11 +248,15 @@ def _variant(image: Image, template: Template) -> IdentifierVariant | None:
 
 
 def _identify(
-    image: Image, templates: Sequence[Template], *, last: bool = False
+    image: Image,
+    templates: Sequence[Template],
+    *,
+    last: bool = False,
+    orientations: Sequence[int] = (0, 2, 1, 3),
 ) -> tuple[Template, Image, IdentifierVariant | None] | None:
     headers = {t.header for t in templates}
     header = None if last or len(headers) != 1 else headers.pop()
-    for turns in (0, 2, 1, 3):
+    for turns in orientations:
         aligned = _deskew(np.rot90(image, turns))
         area = _crop(aligned, header) if header else aligned
         for scale in (1.0, 0.8):
@@ -311,3 +318,40 @@ def extract(
         _operator(pdf.last_page, template),
         scan_date=pdf.creation_date,
     )
+
+
+def _header(image: Image) -> Identity:
+    if not image.size or not np.any(image < 150):
+        return "", ""
+    # Templates use full-page coordinates. Keep the missing two thirds blank.
+    page = np.full((3 * len(image), image.shape[1]), 255, dtype=np.uint8)
+    page[: len(image)] = image
+    match = _identify(page, TEMPLATES, orientations=(0,))
+    if match is None:
+        return header_identity(_read(image).text)
+
+    template, aligned, variant = match
+    fields = variant or template
+
+    def number(region: Region) -> str:
+        value = _identifier(aligned, region, compact=template.compact_identifiers)
+        return value.text if value.is_identifier else ""
+
+    record = number(fields.medical_record)
+    registration = number(fields.registration)
+    if record and registration:
+        return record, registration
+    fallback = header_identity(_read(image).text)
+    return record or fallback[0], registration or fallback[1]
+
+
+def _identities(pdf: PdfReading) -> Iterator[Identity]:
+    first = _prepare(pdf.first_page, binary=False)
+    yield _header(first[: len(first) // 3])
+    for page in following_headers(pdf):
+        yield _header(_prepare(page, binary=False))
+
+
+def check_patients(pdf: PdfReading) -> tuple[int, ...]:
+    """Inspect headers only when explicitly checking for mixed records."""
+    return patient_changes(_identities(pdf)) if pdf.page_count > 1 else ()

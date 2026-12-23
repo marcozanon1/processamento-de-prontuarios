@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import pypdfium2 as pdfium  # type: ignore[import-untyped]
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -50,7 +51,7 @@ def test_settings_and_registration(tmp_path: Path) -> None:
     with open_store(path) as store:
         window = MainWindow(store)
         window.show()
-        for index in range(6):
+        for index in range(8):
             window.group.button(index).click()
             assert window.pages.currentIndex() == index
             wait_for(lambda: window.reports.query is None)
@@ -119,7 +120,7 @@ def test_background_preview(tmp_path: Path) -> None:
 
 
 def check_navigation(window: MainWindow) -> None:
-    for index in (1, 2, 3, 4, 5, 0):
+    for index in (1, 2, 3, 4, 5, 6, 7, 0):
         window.group.button(index).click()
         assert window.pages.currentIndex() == index
     assert not window.retry.isEnabled()
@@ -233,6 +234,7 @@ def test_full_batch_then_correct_after_restart(tmp_path: Path) -> None:
         "01",
         "PLANO",
         ClinicalRecord(RecordType.EXTERNAL, visit_date=date(2024, 2, 1)),
+        encounter_id="101",
     )
     bad = Extraction(None)
     good = Extraction(
@@ -334,6 +336,7 @@ def test_resume_batch_preserves_pair_comparison(tmp_path: Path) -> None:
                 "01",
                 "PLANO",
                 ClinicalRecord(RecordType.EXTERNAL, visit_date=date(2024, 2, 1)),
+                encounter_id="101",
             )
         ]
 
@@ -360,16 +363,16 @@ def test_resume_batch_preserves_pair_comparison(tmp_path: Path) -> None:
         assert window.pending_progress.value() == window.progress.value() == 1
         assert "Lote pausado" in window.pending_summary.text()
         check_navigation(window)
-        window.group.button(4).click()
+        window.group.button(5).click()
         window.name.setText("TESTE")
         window.add_operator()
         window.operators.selectRow(0)
         assert not window.remove_operator.isEnabled()
         window.group.button(0).click()
         window.resume.click()
-        window.group.button(5).click()
+        window.group.button(7).click()
         wait_for(lambda: window.batch is None)
-        assert window.pages.currentIndex() == 5
+        assert window.pages.currentIndex() == 7
         assert window.recheck.isEnabled() and window.backups.recover.isEnabled()
         assert lookup.call_count == extract.call_count == 2
         for index, path in enumerate(paths):
@@ -439,7 +442,14 @@ def test_productivity_screen_and_export(tmp_path: Path) -> None:
             assert isinstance(pdf, PdfReading)
             pdf = replace(pdf, creation_date=scan)
             encounter = Encounter(
-                str(number), "12", "Paciente Teste", None, "01", "Teste", record
+                str(number),
+                "12",
+                "Paciente Teste",
+                None,
+                "01",
+                "Teste",
+                record,
+                str(number),
             )
             ocr = Extraction(
                 TEMPLATES[0],
@@ -527,7 +537,7 @@ def test_passwordless_backup_and_restore(tmp_path: Path) -> None:
         store.add_operator("TESTE A")
         window = MainWindow(store)
         window.show()
-        window.group.button(5).click()
+        window.group.button(7).click()
         tabs = window.findChild(QTabWidget)
         assert tabs
         tabs.setCurrentIndex(1)
@@ -731,7 +741,7 @@ def test_delete_selected_operator(tmp_path: Path) -> None:
         first = store.add_operator("TESTE")
         store.add_operator("TESTE")
         window = MainWindow(store)
-        window.group.button(4).click()
+        window.group.button(5).click()
         assert not window.remove_operator.isEnabled()
         window.operators.selectRow(1)
         assert window.remove_operator.isEnabled()
@@ -774,6 +784,7 @@ def test_confirm_archived_pdf(tmp_path: Path, accept: bool) -> None:
         "01",
         "PLANO",
         ClinicalRecord(RecordType.EXTERNAL, visit_date=date(2024, 2, 1)),
+        encounter_id="101",
     )
     yes, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
     with (
@@ -800,6 +811,9 @@ def test_confirm_archived_pdf(tmp_path: Path, accept: bool) -> None:
         assert new["outcome"] == ("REPLACED" if accept else None)
         assert len(store.issues()) == (0 if accept else 1)
         assert store.productivity(ReportFilter()).total.documents == 1
+        archived, review = store.encounter_status([encounter.encounter_id])
+        assert archived == {"101"}
+        assert review == (set() if accept else {"101"})
         assert store.has_completed(pdf.sha256)
         assert Path(old["destination"]).read_bytes() == content
         assert path.read_bytes() == content
@@ -832,4 +846,468 @@ def test_pending_table_groups_reasons_by_attempt(tmp_path: Path) -> None:
         table.selectRow(2)
         wait_for(lambda: window.original is None)
         assert window.record.text() == "2" and window.document.pageCount() == 1
+        window.close()
+
+
+@pytest.mark.parametrize("divide", [True, False])
+def test_patient_review(tmp_path: Path, divide: bool) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    path = tmp_path / "misto.pdf"
+    with pdfium.PdfDocument.new() as doc:
+        for _ in range(6):
+            doc.new_page(595, 842)
+        doc.save(path)
+    original = path.read_bytes()
+    with (
+        open_store(tmp_path / "db.sqlite") as store,
+        patch.object(FirebirdSource, "find") as lookup,
+        patch("prontuarios.presentation.jobs.extract") as extract,
+        patch("prontuarios.presentation.mixed.check_patients", return_value=(2, 4)),
+        patch.object(
+            QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes
+        ) as ask,
+    ):
+        window = MainWindow(store)
+        window.show()
+        window.group.button(6).click()
+        view = window.mixed
+        view.start([tmp_path])
+        wait_for(lambda: view.job is None)
+        assert view.alerts == 1
+        assert store.mixed_alerts()[0].starts == (2, 4)
+        view.saved.click()
+        assert window.results.rowCount() == 0 and window.pending.rowCount() == 0
+        table = view.table
+        point = table.visualRect(table.model().index(0, 0)).center()
+        QTest.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, pos=point)
+        assert view.job is None and not view.document.pageCount()
+        QTest.mouseDClick(table.viewport(), Qt.MouseButton.LeftButton, pos=point)
+        wait_for(lambda: view.job is None)
+        assert view.cuts.text() == "2, 4"
+        assert view.viewer.pageNavigator().currentPage() == 1
+        view.pages.activated.emit(1)
+        assert view.viewer.pageNavigator().currentPage() == 3
+        if divide:
+            view.cuts.setText("6")
+            view.divide.click()
+            ask.assert_not_called()
+            view.cuts.setText("3, 5")
+            ask.return_value = QMessageBox.StandardButton.No
+            view.divide.click()
+            assert view.job is None and not (tmp_path / "Originais SAME").exists()
+            ask.return_value = QMessageBox.StandardButton.Yes
+            view.divide.click()
+            wait_for(lambda: view.job is None)
+            parts = sorted(tmp_path.glob("misto-parte-*.pdf"))
+            assert len(parts) == 3
+            assert not path.exists()
+            assert (tmp_path / "Originais SAME" / path.name).read_bytes() == original
+            for part, count in zip(parts, [3, 3, 2], strict=True):
+                pdf = read_pdf(part)
+                assert isinstance(pdf, PdfReading) and pdf.page_count == count
+        else:
+            view.dismiss.click()
+            assert path.read_bytes() == original
+            assert not (tmp_path / "Originais SAME").exists()
+        assert view.alerts == 0 and not store.mixed_alerts()
+        assert not store.issues() and not store.history() and not store.batches()
+        assert window.batch is None and window.preview is None
+        lookup.assert_not_called()
+        extract.assert_not_called()
+        window.close()
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_multiple_selection_shutdown_after_batch(tmp_path: Path, cancel: bool) -> None:
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    paths = [tmp_path / f"teste-{i}.pdf" for i in range(3)]
+    for i, path in enumerate(paths):
+        with pdfium.PdfDocument.new() as doc:
+            for _ in range(3 + i):
+                doc.new_page(595, 842)
+            doc.save(path)
+    with (
+        open_store(tmp_path / "db.sqlite") as store,
+        patch.object(
+            QFileDialog, "getOpenFileNames", return_value=([str(p) for p in paths], "")
+        ),
+        patch.object(
+            QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes
+        ),
+        patch(
+            "prontuarios.presentation.jobs.extract",
+            side_effect=[
+                Extraction(None),
+                Extraction(None),
+                Extraction(
+                    TEMPLATES[0], Reading("1", 88), Reading("2", 88), Reading("ANA", 99)
+                ),
+            ],
+        ) as extract,
+        patch.object(FirebirdSource, "find", return_value=[]) as lookup,
+        patch(
+            "prontuarios.presentation.window.shutdown_windows", return_value=True
+        ) as power,
+    ):
+        store.configure(tmp_path / "destino", None)
+        window = MainWindow(store)
+        window.show()
+        window.source = FirebirdSource("fake", "fake", "fake")
+        assert not window.shutdown.isChecked()
+        window.shutdown.setEnabled(True)
+        window.shutdown.click()
+        window.files.click()
+        wait_for(lambda: window.preview is None)
+        assert window.results.rowCount() == 3 and not window.shutdown_timer.isActive()
+        window.process.click()
+        wait_for(lambda: window.batch is None)
+        assert extract.call_count == 3
+        lookup.assert_called_once_with("1", "2")
+        assert window.pending.rowCount() == 3
+        assert not window.shutdown.isChecked() and window.shutdown_timer.isActive()
+        power.assert_not_called()
+        if cancel:
+            window.countdown.reject()
+            window._shutdown_tick()
+            power.assert_not_called()
+        else:
+            window.shutdown_seconds = 1
+            window._shutdown_tick()
+            power.assert_called_once_with()
+        assert not window.shutdown_timer.isActive()
+        window.close()
+
+
+def test_resume_parts_with_original_creation_date(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from prontuarios.application.documents import CheckResult, SplitRequest
+    from prontuarios.infrastructure.pdf import split_pdf
+
+    path = tmp_path / "original.pdf"
+    with pdfium.PdfDocument.new() as doc:
+        for _ in range(3):
+            doc.new_page(595, 842)
+        doc.save(path)
+    pdf = read_pdf(path)
+    assert isinstance(pdf, PdfReading)
+    original = replace(pdf, creation_date=date(2020, 3, 10))
+    db = tmp_path / "db.sqlite"
+    with open_store(db) as store:
+        request = SplitRequest(original.sha256, (2,))
+        result = CheckResult(path, original.sha256, original.creation_date, 3, (2,))
+        parts = split_pdf(
+            path, request, lambda items: store.register_split(items, result)
+        )
+    with (
+        open_store(db) as store,
+        patch(
+            "prontuarios.presentation.jobs.extract",
+            side_effect=lambda pdf, **kw: Extraction(None, scan_date=pdf.creation_date),
+        ),
+    ):
+        assert not store.issues() and not store.history()
+        window = MainWindow(store)
+        window.start_preview([part.path for part in parts])
+        wait_for(lambda: window.preview is None)
+        for i in range(2):
+            cell = window.results.item(i, 6)
+            assert cell and cell.text() == "10/03/2020"
+        window.close()
+
+
+@pytest.mark.parametrize("error", [True, False])
+def test_interrupted_batch_does_not_start_shutdown(tmp_path: Path, error: bool) -> None:
+    from prontuarios.presentation.jobs import BatchJob
+
+    with open_store(tmp_path / "db.sqlite") as store:
+        window = MainWindow(store)
+        window.shutdown.setChecked(True)
+        job = BatchJob(store.database_path, entries=[tmp_path / "fake.pdf"])
+        job.error = error
+        if not error:
+            job.cancel()
+        window.completed_rows.add(0)
+        window.batch = job
+        window._batch_done()
+        assert not window.shutdown_timer.isActive()
+        assert not window.shutdown.isChecked()
+        window.close()
+
+
+def test_encounters_snapshot_filters_and_pending_export(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from PySide6.QtCore import QDate
+
+    from prontuarios.application.lookup import Encounter
+    from prontuarios.application.reports import EligibleEncounter, ReportFilter
+    from prontuarios.domain.dates import ClinicalRecord, RecordType
+    from prontuarios.infrastructure.transfer import TransferStatus
+
+    day = date(2024, 2, 29)
+    internal = ClinicalRecord(RecordType.INTERNAL, admission_date=day)
+    external = ClinicalRecord(RecordType.EXTERNAL, visit_date=day)
+    match = Encounter("001", "002", "ARQUIVADO", None, "1", "TESTE", internal, "11")
+    first = EligibleEncounter("11", "001", "002", "ARQUIVADO", internal)
+    second = EligibleEncounter("12", "003", "004", "REVISAR", external)
+    third = EligibleEncounter("13", "001", "002", "TESTE & FILHOS", internal)
+    pdf = make_pdf(tmp_path / "sintetico.pdf")
+    with (
+        open_store(tmp_path / "local.sqlite") as store,
+        patch.object(
+            FirebirdSource,
+            "eligible",
+            return_value=[first, second, third, first, third],
+        ) as eligible,
+        patch.object(FirebirdSource, "find") as lookup,
+    ):
+        batch = store.start_batch()
+        attempt = store.save_attempt(batch, pdf, date.today(), lookup=match)
+        assert store.transfer(attempt, pdf, match, tmp_path) is TransferStatus.MOVED
+        store.hold(store.save_attempt(batch, pdf, day, lookup=match), "Duplicado")
+        review = replace(
+            match,
+            encounter_id="12",
+            medical_record="003",
+            registration="004",
+            patient_name="REVISAR",
+            clinical=external,
+        )
+        store.hold(store.save_attempt(batch, pdf, day, lookup=review), "Verificar")
+        store.finish_batch(batch)
+        window = MainWindow(store)
+        window.show()
+        window.source = FirebirdSource("fake", "fake", "fake")
+        window.group.button(4).click()
+        view = window.encounters
+        view.start.setDate(QDate(2024, 2, 29))
+        view.end.setDate(view.start.date())
+        view.consult.click()
+        wait_for(lambda: view.query is None)
+        assert [count.text() for count in view.counts] == ["3", "1", "1", "1", "33,3%"]
+        assert view.model.rowCount() == 3 and view.export.isEnabled()
+        view.search.setText("001")
+        assert view.model.rowCount() == 2
+        view.state.setCurrentText("Pendente")
+        assert view.model.rowCount() == 1
+        assert [view.model.data(view.model.index(0, col)) for col in range(6)] == [
+            "TESTE & FILHOS",
+            "002",
+            "001",
+            "29/02/2024",
+            "Interno",
+            "Pendente",
+        ]
+        view.search.setText("teste")
+        assert view.model.rowCount() == 1
+        view.search.setText("004")
+        view.state.setCurrentText("Em revisão")
+        assert view.model.rowCount() == 1
+        assert view.model.data(view.model.index(0, 0)) == "REVISAR"
+        target = tmp_path / "pending.pdf"
+        with patch(
+            "prontuarios.presentation.reports.QFileDialog.getSaveFileName",
+            return_value=(str(target), ""),
+        ):
+            view.export.click()
+            wait_for(lambda: view.job is None)
+        with pdfium.PdfDocument(target) as document:
+            content = " ".join(document[0].get_textpage().get_text_bounded().split())
+        assert "TESTE & FILHOS" in content
+        assert "002 001 29/02/2024 Interno" in content
+        assert "ARQUIVADO" not in content and "REVISAR" not in content
+        eligible.assert_called_once_with(ReportFilter((day, day)))
+        lookup.assert_not_called()
+        eligible.side_effect = ConnectionError("private")
+        view.consult.click()
+        wait_for(lambda: view.query is None)
+        assert "Firebird" in view.note.text() and "private" not in view.note.text()
+        assert view.model.rowCount() == 0 and not view.export.isEnabled()
+        assert all(c.text() == "—" for c in view.counts)
+        eligible.side_effect = None
+        eligible.return_value = [first, replace(first, registration="999")]
+        view.consult.click()
+        wait_for(lambda: view.query is None)
+        assert "inconsistentes" in view.note.text()
+        assert view.report is None and not view.export.isEnabled()
+        window.close()
+
+
+def test_encounters_ignore_stale_query_and_distinguish_empty_from_failure(
+    tmp_path: Path,
+) -> None:
+    from PySide6.QtCore import QThread
+
+    from prontuarios.application.reports import EligibleEncounter, ReportFilter
+    from prontuarios.domain.dates import RecordType
+    from prontuarios.infrastructure.storage import LocalStore
+
+    started, release = Event(), Event()
+
+    def delayed(filters: ReportFilter) -> list[EligibleEncounter]:
+        assert not QThread.isMainThread()
+        started.set()
+        release.wait(timeout=4)
+        return []
+
+    with (
+        open_store(tmp_path / "local.sqlite") as store,
+        patch.object(FirebirdSource, "eligible", side_effect=delayed) as eligible,
+    ):
+        window = MainWindow(store)
+        window.show()
+        window.group.button(4).click()
+        view = window.encounters
+        view.consult.click()
+        assert "Configurações" in view.note.text()
+        window.source = FirebirdSource("fake", "fake", "fake")
+        view.start.setDate(view.end.date().addDays(1))
+        view.consult.click()
+        assert "inicial" in view.note.text()
+        eligible.assert_not_called()
+        view.start.setDate(view.end.date())
+        view.consult.click()
+        wait_for(started.is_set)
+        assert not view.consult.isEnabled() and not window.close()
+        window.group.button(0).click()
+        window.group.button(4).click()
+        view.kind.setCurrentText("Externo")
+        release.set()
+        wait_for(lambda: view.query is None)
+        assert view.report is None and all(c.text() == "—" for c in view.counts)
+        view.consult.click()
+        wait_for(lambda: view.query is None)
+        assert eligible.call_args.args[0].record_type == RecordType.EXTERNAL
+        assert "Nenhum" in view.note.text() and not view.export.isEnabled()
+        assert [c.text() for c in view.counts] == ["0", "0", "0", "0", "0,0%"]
+        with patch.object(LocalStore, "encounter_status", side_effect=OSError):
+            view.consult.click()
+            wait_for(lambda: view.query is None)
+        assert "histórico local" in view.note.text()
+        assert all(c.text() == "—" for c in view.counts)
+        assert view.report is None and not view.export.isEnabled()
+        window.close()
+
+
+def test_independent_check_preserves_preview_and_saved_alert(tmp_path: Path) -> None:
+    path = tmp_path / "misto.pdf"
+    with pdfium.PdfDocument.new() as doc:
+        for _ in range(4):
+            doc.new_page(595, 842)
+        doc.save(path)
+    database = tmp_path / "local.sqlite"
+    with (
+        open_store(database) as store,
+        patch("prontuarios.presentation.jobs.extract", return_value=Extraction(None)),
+        patch(
+            "prontuarios.presentation.mixed.check_patients", return_value=(2,)
+        ) as check,
+    ):
+        window = MainWindow(store)
+        window.show()
+        window.start_preview([path])
+        wait_for(lambda: window.preview is None)
+        check.assert_not_called()
+        window.group.button(6).click()
+        window.mixed.start([path])
+        assert not window.process.isEnabled()
+        wait_for(lambda: window.mixed.job is None)
+        assert window.process.isEnabled() and window.entries == [path]
+        assert window.mixed.alerts == 1 and not store.history()
+        window.close()
+    path.write_bytes(b"changed")
+    with open_store(database) as store:
+        window = MainWindow(store)
+        window.show()
+        window.group.button(6).click()
+        view = window.mixed
+        view.saved.click()
+        assert view.table.rowCount() == 1
+        table = view.table
+        point = table.visualRect(table.model().index(0, 0)).center()
+        QTest.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, pos=point)
+        assert view.job is None and not view.document.pageCount()
+        QTest.mouseDClick(table.viewport(), Qt.MouseButton.LeftButton, pos=point)
+        wait_for(lambda: view.job is None)
+        assert not view.divide.isEnabled() and "alterado" in view.notice.text()
+        view.dismiss.click()
+        assert not store.mixed_alerts() and path.read_bytes() == b"changed"
+        window.close()
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_shutdown_after_verification_with_alerts(tmp_path: Path, cancel: bool) -> None:
+    path = tmp_path / "teste.pdf"
+    with pdfium.PdfDocument.new() as doc:
+        for _ in range(3):
+            doc.new_page(595, 842)
+        doc.save(path)
+    with (
+        open_store(tmp_path / "local.sqlite") as store,
+        patch("prontuarios.presentation.mixed.check_patients", return_value=(2,)),
+        patch(
+            "prontuarios.presentation.window.shutdown_windows", return_value=True
+        ) as power,
+    ):
+        window = MainWindow(store)
+        window.show()
+        window.group.button(6).click()
+        view = window.mixed
+        assert not view.shutdown.isChecked()
+        view.shutdown.setEnabled(True)
+        view.shutdown.click()
+        assert not window.shutdown.isChecked()
+        view.start([path])
+        wait_for(lambda: view.job is None)
+        assert store.mixed_alerts() and not view.shutdown.isChecked()
+        assert window.shutdown_timer.isActive() and window.shutdown_seconds == 30
+        assert "Verificação concluída" in window.countdown.text()
+        with patch.object(window, "_running", return_value=True):
+            window._shutdown_tick()
+        assert window.shutdown_seconds == 30
+        power.assert_not_called()
+        if cancel:
+            window.countdown.reject()
+            window._shutdown_tick()
+            power.assert_not_called()
+        else:
+            for _ in range(30):
+                window._shutdown_tick()
+            power.assert_called_once_with()
+        assert not window.shutdown_timer.isActive()
+        window.close()
+
+
+@pytest.mark.parametrize(
+    "case", ["empty", "failed", "interrupted", "unreadable", "off"]
+)
+def test_verification_skips_shutdown(tmp_path: Path, case: str) -> None:
+    with (
+        open_store(tmp_path / "local.sqlite") as store,
+        patch("prontuarios.presentation.window.shutdown_windows") as power,
+    ):
+        window = MainWindow(store)
+        view = window.mixed
+        window.shutdown.setChecked(True)
+        view.shutdown.setChecked(case != "off")
+        path = tmp_path / "teste.pdf"
+        if case != "unreadable":
+            make_pdf(path)
+        if case == "failed":
+            with patch(
+                "prontuarios.presentation.mixed.discover_pdfs", side_effect=OSError
+            ):
+                view.start([path])
+                wait_for(lambda: view.job is None)
+        else:
+            view.start([] if case == "empty" else [path])
+            if case == "interrupted":
+                view.stop.click()
+            wait_for(lambda: view.job is None)
+        assert window.shutdown.isChecked() and not view.shutdown.isChecked()
+        assert not window.shutdown_timer.isActive()
+        power.assert_not_called()
         window.close()

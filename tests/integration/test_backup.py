@@ -163,3 +163,29 @@ def test_legacy_backup_and_recovery_key(tmp_path: Path) -> None:
     restore_backup(restored, previous)
     with open_store(restored) as reopened:
         assert len(reopened.operators()) == 1
+
+
+def test_version_two_backup_preserves_history_without_inferring_encounters(
+    tmp_path: Path,
+) -> None:
+    from prontuarios.infrastructure.schema import SCHEMA_V2
+
+    database = tmp_path / "local.sqlite"
+    old = sqlite3.connect(database)
+    old.executescript(
+        SCHEMA_V2
+        + """
+        INSERT INTO batches DEFAULT VALUES;
+        INSERT INTO attempts(batch_id, source, processed_on, medical_record,
+                             registration, record_type)
+        VALUES(1, 'teste.pdf', '2025-01-01', '001', '002', 'externo');
+        """
+    )
+    old.close()
+    archive = create_backup(database, tmp_path)
+    restored = tmp_path / "restored.sqlite"
+    restore_backup(restored, archive)
+    with open_store(restored) as reader:
+        (attempt,) = reader.history()
+        assert attempt["registration"] == "002" and attempt["encounter_id"] is None
+        assert reader.encounter_status(["002"]) == (set(), set())

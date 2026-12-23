@@ -6,10 +6,10 @@ from hashlib import file_digest
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from prontuarios.application.documents import PdfReading
 from prontuarios.application.documents import TransferStatus as TransferStatus
 from prontuarios.application.filing import destination_path
 from prontuarios.application.lookup import Encounter
-from prontuarios.infrastructure.pdf import PdfReading
 
 
 def _digest(path: Path) -> str:
@@ -56,7 +56,17 @@ def move_pdf(
     except ValueError:
         return TransferStatus.INVALID_NAME
 
-    source = pdf.path
+    return move_verified(pdf.path, destination, pdf.sha256, on_verified=on_verified)
+
+
+def move_verified(
+    source: Path,
+    destination: Path,
+    digest: str,
+    *,
+    on_verified: Callable[[], None] | None,
+) -> TransferStatus:
+    """Publish a verified copy and commit local confirmation before removal."""
     temporary: Path | None = None
     failure = TransferStatus.IO_ERROR
     try:
@@ -81,8 +91,8 @@ def move_pdf(
                 outgoing.flush()
                 os.fsync(outgoing.fileno())
 
-            if _digest(temporary) != pdf.sha256:
-                if _digest(source) != pdf.sha256:
+            if _digest(temporary) != digest:
+                if _digest(source) != digest:
                     return TransferStatus.SOURCE_CHANGED
                 return TransferStatus.INTEGRITY_ERROR
 
@@ -103,12 +113,12 @@ def move_pdf(
         # After publication a failure can leave both copies. Never delete the
         # destination as compensation, since another writer may have replaced it.
         published = destination.lstat()
-        if not stat.S_ISREG(published.st_mode) or _digest(destination) != pdf.sha256:
+        if not stat.S_ISREG(published.st_mode) or _digest(destination) != digest:
             return TransferStatus.CHECK_DESTINATION
         if on_verified is not None:
             on_verified()
         if (
-            _digest(source) != pdf.sha256
+            _digest(source) != digest
             or not _unchanged(destination, published)
             or not _unchanged(source, original)
         ):
