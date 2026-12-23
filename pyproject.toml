@@ -1,6 +1,6 @@
 [project]
 name = "prontuarios"
-version = "0.1.1"
+version = "0.2.0"
 authors = [{name = "Marco Antonio Ferreira Zanon"}]
 requires-python = ">=3.13"
 dependencies = ["cryptography==51.0.1", "pypdfium2==5.15.2", "numpy==2.5.5", "opencv-python-headless==5.1.0.95"]

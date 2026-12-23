@@ -13,6 +13,7 @@ O **SAME digital** lê PDFs digitalizados, confere os números de prontuário e 
 | Conferir atendimentos e exportar pendentes | [Atendimentos](#atendimentos) |
 | Consultar totais e gerar um PDF | [Relatórios de produtividade](#relatórios-de-produtividade) |
 | Proteger ou recuperar o histórico | [Backup e restauração](#backup-e-restauração) |
+| Conferir as mudanças de cada versão | [Histórico de versões](CHANGELOG.md) |
 | Desenvolver, testar ou gerar o instalador | [Guia técnico para programadores](#guia-técnico-para-programadores) |
 
 ## Guia do usuário

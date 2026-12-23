@@ -32,3 +32,16 @@ def test_reject_local_data(tmp_path: Path, name: str) -> None:
     (tmp_path / name).touch()
     with pytest.raises(ValueError):
         inventory(tmp_path)
+
+
+def test_installer_version_matches_latest_changelog_entry() -> None:
+    from installer.build import NAME, VERSION
+
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    latest = next(
+        line
+        for line in changelog.splitlines()
+        if line.startswith("## ") and " — " in line
+    )
+    assert latest.startswith(f"## {VERSION} — ")
+    assert NAME == f"SAME-digital-{VERSION}-windows-x64"

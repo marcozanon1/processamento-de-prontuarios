@@ -44,6 +44,15 @@ O funcionamento geral foi relatado no Windows. Ainda falta documentar o aceite i
 7. Confira instruções, pasta, permissões, manual com diário desligado, automático sem senha após reabertura e retenção dos 30 últimos automáticos por pasta ao gerar a 31ª cópia. Preserve os backups manuais e anteriores à restauração. Verifique as cópias. Chave incorreta, senha antiga errada ou arquivo alterado devem preservar o banco atual.
 8. Restaure cópia íntegra. Compare histórico, pendências, versão anterior e hashes dos PDFs. Com aplicativo fechado e backup verificado, desinstale e reinstale. Confira histórico, catálogo, PDFs e backups. Repita a recuperação em estação limpa com cópia protegida da chave original.
 
+## Versionamento
+
+Use `project.version` em [pyproject.toml](../pyproject.toml) como fonte da versão do aplicativo e do instalador. Durante a homologação, mantenha a série `0.x.y`. Para correções, incremente o último número. Para funcionalidades novas ou mudanças incompatíveis, incremente o número do meio e zere o último. Registre incompatibilidades e instruções de migração. Reserve `1.0.0` para a primeira versão estável aprovada.
+
+1. Durante o desenvolvimento, registre mudanças em **Em desenvolvimento** no [histórico de versões](../CHANGELOG.md). Agrupe as alterações de um mesmo lançamento.
+2. Ao preparar uma versão, atualize `project.version` e abra uma seção no histórico com esse número e a data. Execute as verificações da próxima seção antes de marcar o commit.
+3. Crie uma tag anotada no commit que define a versão. Por exemplo, para a versão 0.2.0, use `git tag -a v0.2.0 -m "SAME digital 0.2.0"`. Preserve as tags existentes. Para uma nova distribuição com código alterado, atribua outra versão.
+4. Ao gerar o instalador, registre tag, commit e SHA-256 do executável. Registre a aprovação no Windows separadamente.
+
 ## Gerar uma versão
 
 Gere pacotes somente sob solicitação. No GitHub Actions, o fluxo manual [Instalador de homologação](../.github/workflows/installer.yml) verifica o projeto e compila no Ubuntu. Aguarde o segundo trabalho no Windows validar interpretador distribuído, manifesto e desinstalação. A disponibilidade do artefato não comprova sucesso. CI sem rede hospitalar.
