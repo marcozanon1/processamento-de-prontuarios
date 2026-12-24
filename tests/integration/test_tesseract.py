@@ -225,8 +225,12 @@ def test_mixed_headers_real_ocr(tmp_path: Path) -> None:
     assert check_patients(pdf) == (4,)
 
 
-@pytest.mark.parametrize("index", range(4))
-def test_mixed_check_uses_each_layout_without_field_labels(index: int) -> None:
+@pytest.mark.parametrize(
+    "index,baseline", [(i, None) for i in range(4)] + [(0, 237), (0, 271), (2, 205)]
+)
+def test_mixed_check_uses_each_layout_without_field_labels(
+    index: int, baseline: int | None
+) -> None:
     from prontuarios.domain.ocr import normalize_title
     from prontuarios.domain.templates import TEMPLATES as measured
     from prontuarios.infrastructure.ocr import _header
@@ -249,7 +253,7 @@ def test_mixed_check_uses_each_layout_without_field_labels(index: int) -> None:
         (template.registration, "789012"),
     ):
         x = int(600 * (region.left + region.right)) - 38
-        y = int(840 * (region.top + region.bottom)) + 7
+        y = baseline or int(840 * (region.top + region.bottom)) + 7
         cv2.putText(
             image, value, (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.62, 0, 1, cv2.LINE_AA
         )

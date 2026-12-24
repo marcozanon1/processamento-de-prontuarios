@@ -124,3 +124,55 @@ def test_changes_require_comparable_numbers() -> None:
     assert patient_changes([("", "01"), ("", ""), ("", "02")]) == (3,)
     assert header_identity("Prontuario: 12-03 Registro 01B") == ("", "")
     assert header_identity("Prontuario 1 Prontuario 2") == ("", "")
+
+
+def test_inpatient_title_retry_requires_specific_words() -> None:
+    from prontuarios.domain.templates import inpatient_title_matches
+
+    assert inpatient_title_matches("Ficha de autorizaçao de internação")
+    assert inpatient_title_matches("Ficha de autorizaç de internação")
+    assert not inpatient_title_matches("Ficha de atendimento de internação")
+    assert not inpatient_title_matches("Ficha de autorização de cirurgia")
+
+
+def test_ambiguous_registration_rows_keep_original_regions() -> None:
+    from prontuarios.domain.templates import TEMPLATES
+    from prontuarios.infrastructure.ocr import _aligned_fields
+
+    template = TEMPLATES[0]
+    image = np.full((1120, 800), 255, dtype=np.uint8)
+    image[146:156, 690:710] = 0
+    image[169:179, 690:710] = 0
+    assert _aligned_fields(image, template) is template
+
+
+@pytest.mark.parametrize("score,expected", [(80, "0012"), (50, "00127")])
+def test_noisy_stroke_retry_preserves_zeros_and_best_reading(
+    score: int, expected: str
+) -> None:
+    from prontuarios.infrastructure.ocr import _identifier
+
+    image = np.full((32, 80), 255, dtype=np.uint8)
+    image[9:24, 15:55] = 0
+    image[5:28, 68:70] = 0
+    with patch("prontuarios.infrastructure.ocr._read") as read:
+        read.side_effect = [Reading("00127", 60), Reading("0012", score)]
+        result = _identifier(image, Region(0, 0, 1, 1), compact=True, denoise=True)
+        assert result.text == expected
+        assert read.call_count == 2
+        assert np.all(read.call_args.args[0][:, -40:] == 255)
+
+
+def test_operator_outside_default_region_still_requires_label() -> None:
+    from prontuarios.domain.templates import TEMPLATES
+    from prontuarios.infrastructure.ocr import _operator
+    from prontuarios.infrastructure.pdf import PageImage
+
+    image = np.full((1120, 800, 3), 255, dtype=np.uint8)
+    image[300:312, 100:400] = 0
+    page = PageImage(800, 1120, image.tobytes())
+    with patch("prontuarios.infrastructure.ocr._read") as read:
+        read.return_value = Reading("ANA TESTE", 90)
+        assert _operator(page, TEMPLATES[0]) == read.return_value
+        assert read.call_args.kwargs["label"] == "DOCUMENTO DIGITALIZADO POR"
+        assert np.any(read.call_args.args[0] < 150)

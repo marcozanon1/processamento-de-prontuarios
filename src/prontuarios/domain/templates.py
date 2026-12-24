@@ -1,6 +1,8 @@
 """Provisional regions measured on aligned first pages."""
 
-from prontuarios.domain.ocr import IdentifierVariant, Region, Template
+from difflib import SequenceMatcher
+
+from prontuarios.domain.ocr import IdentifierVariant, Region, Template, normalize_title
 
 
 def _box(left: int, top: int, right: int, bottom: int) -> Region:
@@ -60,3 +62,23 @@ TEMPLATES = (
         _box(250, 155, 344, 179),
     ),
 )
+
+
+INPATIENT_TITLE = _box(150, 85, 620, 145)
+WIDE_OPERATOR_LINE = _box(10, 120, 790, 340)
+
+# Both identifiers move together on these forms.
+IDENTIFIER_ROWS = {
+    TEMPLATES[0]: _box(669, 140, 738, 190),
+    TEMPLATES[2]: _box(656, 121, 735, 145),
+}
+
+
+def inpatient_title_matches(text: str) -> bool:
+    words = normalize_title(text).split()
+    return any(
+        words[i] == "ficha"
+        and words[i + 3 : i + 5] == ["de", "internacao"]
+        and SequenceMatcher(None, words[i + 2], "autorizacao").ratio() >= 0.9
+        for i in range(len(words) - 4)
+    )

@@ -1,5 +1,6 @@
 import subprocess
 from collections.abc import Iterator, Sequence
+from dataclasses import replace
 
 import cv2
 import numpy as np
@@ -16,7 +17,13 @@ from prontuarios.domain.ocr import (
     normalize_title,
     patient_changes,
 )
-from prontuarios.domain.templates import TEMPLATES
+from prontuarios.domain.templates import (
+    IDENTIFIER_ROWS,
+    INPATIENT_TITLE,
+    TEMPLATES,
+    WIDE_OPERATOR_LINE,
+    inpatient_title_matches,
+)
 from prontuarios.infrastructure.pdf import PageImage, PdfReading, following_headers
 
 type Image = NDArray[np.uint8]
@@ -136,13 +143,45 @@ def _field(
     return _read(crop, line=True, label=label, digits_only=digits_only)
 
 
-def _enlarge(crop: Image) -> Image:
-    sample = cv2.resize(crop, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+def _enlarge(crop: Image, scale: int = 3) -> Image:
+    sample = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
     padded = cv2.copyMakeBorder(sample, 15, 15, 15, 15, cv2.BORDER_CONSTANT, value=255)
     return np.asarray(padded, dtype=np.uint8)
 
 
-def _identifier(image: Image, region: Region, *, compact: bool) -> Reading:
+def _aligned_fields(image: Image, template: Template) -> Template:
+    """Center both fields on a single complete registration line, if visible."""
+    search = IDENTIFIER_ROWS.get(template)
+    if not search:
+        return template
+    area = _crop(image, search)
+    width = area.shape[1]
+    rows = (area[:, width // 3 : 2 * width // 3] < 128).sum(axis=1) > 1
+    spans = np.flatnonzero(np.diff(np.r_[0, rows, 0])).reshape(-1, 2)
+    height = len(image)
+    lines = [
+        (a, b)
+        for a, b in spans
+        if 0 < a and b < len(rows) and 7 <= (b - a) * 1120 / height <= 17
+    ]
+    if len(lines) != 1:
+        return template
+    a, b = lines[0]
+    center = (int(search.top * height) + (a + b) / 2) / height
+
+    def shift(region: Region) -> Region:
+        return replace(region, top=center - 14 / 1120, bottom=center + 14 / 1120)
+
+    return replace(
+        template,
+        medical_record=shift(template.medical_record),
+        registration=shift(template.registration),
+    )
+
+
+def _identifier(
+    image: Image, region: Region, *, compact: bool, denoise: bool = False
+) -> Reading:
     if not compact:
         return _field(image, region, digits_only=True)
     crop = _crop(image, region)
@@ -201,6 +240,22 @@ def _identifier(image: Image, region: Region, *, compact: bool) -> Reading:
     original = crop.copy()
     crop[crop > 165] = 255
     result = _read(_enlarge(crop), line=True, digits_only=True)
+    if denoise and (result.confidence or 0) < 85:
+        # A trailing stroke crossing both margins can look like another digit.
+        _, labels, boxes, _ = cv2.connectedComponentsWithStats(
+            (original < 150).astype(np.uint8)
+        )
+        strokes = (boxes[:, 3] == len(original)) & (
+            boxes[:, 0] > original.shape[1] * 0.75
+        )
+        if strokes.any():
+            clean = original.copy()
+            clean[strokes[labels]] = 255
+        else:
+            clean = np.asarray(cv2.medianBlur(original, 3), dtype=np.uint8)
+        retry = _read(_enlarge(clean, 2), line=True, digits_only=True)
+        if retry.is_identifier and (retry.confidence or 0) > (result.confidence or 0):
+            return retry
     if result.is_identifier:
         return result
     retry = _read(_enlarge(original), line=True, digits_only=True)
@@ -219,9 +274,14 @@ def _operator(page: PageImage, template: Template) -> Reading | None:
         )
     image = _prepare(page, binary=False)
     for turns in (0, 2, 1, 3):
-        area = _crop(_deskew(np.rot90(image, turns)), template.operator).copy()
+        aligned = _deskew(np.rot90(image, turns))
+        area = _crop(aligned, template.operator).copy()
         if not area.size or not np.any(area < 150):
-            continue
+            if template not in IDENTIFIER_ROWS:
+                continue
+            area = _crop(aligned, WIDE_OPERATOR_LINE).copy()
+            if not area.size or not np.any(area < 150):
+                continue
         _, components, boxes, _ = cv2.connectedComponentsWithStats(
             (area < 150).astype(np.uint8)
         )
@@ -232,6 +292,12 @@ def _operator(page: PageImage, template: Template) -> Reading | None:
             sample = cv2.resize(area, None, fx=scale, fy=scale)
             reading = _read(
                 np.asarray(sample, dtype=np.uint8), label=template.operator_label
+            )
+            if reading.text:
+                return reading
+        if template in IDENTIFIER_ROWS:
+            reading = _read(
+                _crop(aligned, WIDE_OPERATOR_LINE), label=template.operator_label
             )
             if reading.text:
                 return reading
@@ -283,7 +349,27 @@ def _identify(
                 return None
             if matches:
                 return matches[0]
+        if not last and TEMPLATES[0] in templates:
+            band = _crop(aligned, INPATIENT_TITLE)
+            if np.any(band < 150) and inpatient_title_matches(_read(band).text):
+                return TEMPLATES[0], aligned, None
     return None
+
+
+def _identifiers(
+    image: Image, template: Template, variant: IdentifierVariant | None
+) -> tuple[Reading, Reading]:
+    fields = variant or _aligned_fields(image, template)
+
+    def read(region: Region) -> Reading:
+        return _identifier(
+            image,
+            region,
+            compact=template.compact_identifiers,
+            denoise=template in IDENTIFIER_ROWS,
+        )
+
+    return read(fields.medical_record), read(fields.registration)
 
 
 def extract(
@@ -308,13 +394,9 @@ def extract(
         aligned = _deskew(np.rot90(first, manual_turns))
         variant = _variant(aligned, template)
 
-    fields = variant or template
     return Extraction(
         template,
-        _identifier(
-            aligned, fields.medical_record, compact=template.compact_identifiers
-        ),
-        _identifier(aligned, fields.registration, compact=template.compact_identifiers),
+        *_identifiers(aligned, template, variant),
         _operator(pdf.last_page, template),
         scan_date=pdf.creation_date,
     )
@@ -331,14 +413,9 @@ def _header(image: Image) -> Identity:
         return header_identity(_read(image).text)
 
     template, aligned, variant = match
-    fields = variant or template
-
-    def number(region: Region) -> str:
-        value = _identifier(aligned, region, compact=template.compact_identifiers)
-        return value.text if value.is_identifier else ""
-
-    record = number(fields.medical_record)
-    registration = number(fields.registration)
+    first, second = _identifiers(aligned, template, variant)
+    record = first.text if first.is_identifier else ""
+    registration = second.text if second.is_identifier else ""
     if record and registration:
         return record, registration
     fallback = header_identity(_read(image).text)
